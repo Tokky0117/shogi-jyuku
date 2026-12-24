@@ -238,9 +238,8 @@ export async function model(id, rank) {
     c.translate(-156, -312);
     // Keep the waist anchored. Roll the shoulders and cover the bottom
     // corners with the continuation of the sleeve fabric.
-    c.translate(x + m.x * 0.4, 312);
-    c.rotate(m.roll * rad);
-    c.transform(1, 0, (-m.x * 0.6) / 150, 1, 0, 0);
+    c.translate(x + m.x * 0.55, 312);
+    c.rotate(0.087 * Math.tanh((m.roll * rad + m.x / 440) / 0.087));
     c.scale(1 + m.lean * 0.5, 1 - m.shoulder / 145);
     c.translate(-x, -312);
     c.drawImage(layer, 0, 0);

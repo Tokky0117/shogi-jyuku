@@ -65,3 +65,23 @@ test("three-second reactions settle back into the current stance for all profile
       assert.equal(m.event, null);
     }
 });
+test("one-shot preview tracks return to the moving base for all 36 combinations", () => {
+  for (const id of [0, 1, 2])
+    for (const state of states.slice(0, 3))
+      for (const event of states.slice(3)) {
+        const m = new Motion(id);
+        m.base = m.candidate = state;
+        const start = m.sample(1200);
+        m.react(event, 1200, true);
+        assert.deepEqual(m.sample(1200), start);
+        const near = m.sample(4199);
+        const finish = m.sample(4200);
+        assert.deepEqual(finish, pose(types[id], state, 4.2, 0));
+        for (const k in near) assert.ok(Math.abs(near[k] - finish[k]) < 0.1);
+        assert.equal(m.event, null);
+        m.react(event, 4300, true);
+        const prior = m.sample(4950);
+        m.react("good", 4950, true);
+        assert.deepEqual(m.sample(4950), prior);
+      }
+});

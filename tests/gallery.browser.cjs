@@ -15,9 +15,10 @@ test("gallery plays only implemented motions without starting a game", async (t)
   p.on("worker", () => errors.push("unexpected worker"));
   await p.goto(
     (process.env.APP_URL || "http://127.0.0.1:8080/") +
-      "gallery.html?who=1&action=win",
+      "gallery.html?who=1&action=behind",
   );
   await p.waitForSelector("canvas");
+  await p.tap('[data-reaction="win"]');
   await p.waitForTimeout(800);
   if (process.env.SHOT) await p.screenshot({ path: "gallery.png" });
   await p.tap("#play");
@@ -43,8 +44,18 @@ test("gallery plays only implemented motions without starting a game", async (t)
   for (let i = 0; i < 8; i++) {
     await p.selectOption("#who", String(i));
     await p.selectOption("#rank", String(i + 1));
-    assert.equal(await p.locator("#action option").count(), i < 3 ? 7 : 3);
-    await p.selectOption("#action", "good");
+    assert.equal(await p.locator("#action option").count(), 3);
+    if (i < 3) {
+      await p.waitForSelector("canvas");
+      await p.tap('[data-state="ahead"]');
+      for (const event of ["win", "lose", "bad", "good"])
+        await p.tap('[data-reaction="' + event + '"]');
+      assert.equal(
+        await p.locator('[data-state="ahead"]').getAttribute("aria-pressed"),
+        "true",
+      );
+      assert.match(p.url(), /action=ahead/);
+    } else await p.selectOption("#action", "good");
     await p.waitForSelector(i < 3 ? "canvas" : "#stage.surprise .actor");
   }
   await p.reload();

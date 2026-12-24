@@ -1,7 +1,7 @@
 import { rivals, dress } from "./rivals.js";
 import { levels } from "./search.js";
 import { model } from "./puppet.js";
-import { Motion, states, ease, gestureMs } from "./motion.js";
+import { Motion, ease, gestureMs } from "./motion.js";
 
 const $ = (id) => document.getElementById(id);
 const stage = $("stage"),
@@ -46,7 +46,7 @@ let frame,
   draw,
   controller,
   currentPose,
-  cycle = -1;
+  zoom = 1;
 function tick(now) {
   frame = requestAnimationFrame(tick);
   if (last && now - last < 33) return;
@@ -57,34 +57,26 @@ function tick(now) {
 }
 function paint(dt) {
   const name = action.value;
-  const period = draw ? gestureMs + 900 : 3400;
-  const phase = time % period,
-    n = Math.floor(time / period);
-  const reaction = name === "good" || name === "bad";
-  const end = name === "win" || name === "lose";
-  const blink = Math.max(0, 1 - Math.abs(phase - (draw ? 3270 : 2600)) / 90);
+  const phase = time % (draw ? 4100 : 3400);
+  const blink = Math.max(0, 1 - Math.abs(phase - (draw ? 3350 : 2600)) / 90);
   if (draw) {
-    if (cycle !== n) {
-      cycle = n;
-      controller = new Motion(+who.value);
-      if (reaction || end) controller.react(name, time - phase);
-      else controller.base = controller.candidate = name;
-    }
-    if (end && phase >= gestureMs) controller.event = null;
+    const age = time - controller.at;
+    const end = ["win", "lose"].includes(controller.event);
     const next = controller.sample(time);
     currentPose ??= next;
-    const mix = 1 - Math.exp(-dt / (name === "good" ? 70 : 125));
+    const mix = 1 - Math.exp(-dt / (controller.event === "good" ? 70 : 105));
     for (const key in next)
       currentPose[key] += (next[key] - currentPose[key]) * mix;
     draw(canvas, currentPose, blink);
-    const zoom = end
-      ? 1 + 0.14 * ease(phase / 650) * (1 - ease((phase - gestureMs) / 780))
+    const goal = end
+      ? 1 + 0.12 * ease(age / 650) * ease((gestureMs - age) / 860)
       : 1;
+    zoom += (goal - zoom) * mix;
     canvas.style.transform = "scale(" + zoom + ")";
     canvas.style.transformOrigin = "center 30%";
   } else {
     const expression =
-      reaction && phase < 1700
+      name !== "even" && phase < 1700
         ? name === "good"
           ? "surprise"
           : "smile"
@@ -112,20 +104,21 @@ async function reset() {
   const token = ++version,
     id = +who.value,
     level = +rank.value;
-  const actions = id < 3 ? states : ["even", "good", "bad"];
+  const pilot = id < 3;
+  $("buttons").hidden = !pilot;
+  $("buttons").inert = true;
+  $("legacy").hidden = pilot;
+  $("settingsPanel").classList.toggle("pilot", pilot);
+  const actions = pilot ? ["even", "behind", "ahead"] : ["even", "good", "bad"];
   options(
     action,
     actions.map((key) => [key, labels[key]]),
     action.value || params.get("action"),
   );
-  history.replaceState(
-    null,
-    "",
-    "?" + new URLSearchParams({ who: id, rank: level, action: action.value }),
-  );
+  reflect();
   cancelAnimationFrame(frame);
   time = paused ? 750 : 0;
-  cycle = -1;
+  zoom = 1;
   currentPose = draw = null;
   stage.className = "";
   stage.style.removeProperty("--face");
@@ -134,7 +127,10 @@ async function reset() {
     try {
       const renderer = await model(id, level);
       if (token !== version) return;
+      controller = new Motion(id);
+      controller.base = controller.candidate = action.value;
       draw = renderer;
+      $("buttons").inert = false;
       canvas = document.createElement("canvas");
       canvas.width = canvas.height = 468;
       canvas.className = "actor puppet";
@@ -148,6 +144,41 @@ async function reset() {
   paint(0);
   sync();
 }
+function reflect() {
+  for (const button of document.querySelectorAll("[data-state]"))
+    button.setAttribute(
+      "aria-pressed",
+      String(button.dataset.state === action.value),
+    );
+  history.replaceState(
+    null,
+    "",
+    "?" +
+      new URLSearchParams({
+        who: who.value,
+        rank: rank.value,
+        action: action.value,
+      }),
+  );
+}
+for (const button of document.querySelectorAll("[data-state]"))
+  button.onclick = () => {
+    action.value = button.dataset.state;
+    controller.base = controller.candidate = action.value;
+    reflect();
+    if (paused) {
+      currentPose = null;
+      paint(0);
+    }
+  };
+for (const button of document.querySelectorAll("[data-reaction]"))
+  button.onclick = () => {
+    controller.react(button.dataset.reaction, time, true);
+    if (paused) {
+      paused = false;
+      sync();
+    }
+  };
 for (const input of [who, rank, action]) input.onchange = reset;
 play.onclick = () => {
   paused = !paused;

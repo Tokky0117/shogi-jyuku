@@ -26,6 +26,20 @@ export function situation(score, previous) {
   if (score <= -300 || (score < -180 && previous === "behind")) return "behind";
   return "even";
 }
+// Keep the lower track advancing. Ease individual channels back to it,
+// following the Cubism sample fades and Spine track mixing (REQUIREMENTS.md).
+const fade = (t) => (1 - Math.cos(Math.PI * clamp(t))) / 2;
+const release = {
+  fist: 1050,
+  wrist: 1050,
+  shoulder: 930,
+  x: 930,
+  roll: 930,
+  lean: 930,
+  angle: 800,
+  y: 800,
+  hair: 660,
+};
 export class Motion {
   base = "even";
   candidate = "even";
@@ -41,11 +55,12 @@ export class Motion {
       this.since = now;
     }
   }
-  react(event, now) {
+  react(event, now, preview = false) {
     if (this.end) return;
+    this.previous = this.event ? this.sample(now) : null;
     this.event = event;
     this.at = now;
-    this.end = event === "win" || event === "lose";
+    this.end = !preview && (event === "win" || event === "lose");
   }
   sample(now) {
     if (now - this.since >= 550) this.base = this.candidate;
@@ -55,11 +70,16 @@ export class Motion {
     const rest = pose(this.type, this.base, t, 0);
     if (!this.event) return rest;
     const gesture = pose(this.type, this.event, t, age / 1000);
-    // A short anticipation, a full gesture, then release to the latest position.
-    const strength =
-      ease(age / (this.event === "good" ? 165 : 315)) *
-      (this.end ? 1 : ease((gestureMs - age) / 640));
-    for (const key in rest) rest[key] += (gesture[key] - rest[key]) * strength;
+    const enter = fade(age / (this.event === "good" ? 280 : 500));
+    for (const key in rest) {
+      const leave = this.end
+        ? 1
+        : fade((gestureMs - age) / (release[key] || 740));
+      const start = this.previous?.[key] ?? rest[key];
+      const upper = start + (gesture[key] - start) * enter;
+      rest[key] += (upper - rest[key]) * leave;
+    }
+    if (enter === 1) this.previous = null;
     return rest;
   }
 }
@@ -78,8 +98,8 @@ export function pose(type, state, t, age) {
     breath = Math.sin(beat);
   const scan = Math.sin(beat * 0.52);
   const look = pulse(t % (live ? 4.4 : 6.2), 0.3, 1.6, 3.7);
-  const dip = pulse(age, 0.35, 0.93, 1.6),
-    settle = pulse(age, 1.42, 1.94, 2.65);
+  const dip = pulse(age, 0.34, 0.84, 1.52),
+    settle = pulse(age, 1.46, 2.07, 2.72);
   const recoil = pulse(age, 0, 0.29, 1.14);
   const laugh =
     pulse(age, 0.18, 0.54, 0.95) +
@@ -227,6 +247,14 @@ export function pose(type, state, t, age) {
         base.x += Math.sin(age * 32) * 0.9;
       } else if (!calm) base.jaw = dip * 0.55;
       break;
+  }
+  // Chest leads the nod, head follows, ornament trails.
+  if (["good", "bad", "win", "lose"].includes(state)) {
+    const lead =
+      pulse(age, 0.22, 0.7, 1.38) + 0.65 * pulse(age, 1.35, 1.88, 2.54);
+    base.roll += (live ? 3 : 1.8) * (lead - recoil);
+    base.shoulder += 3 * lead;
+    base.hair += (live ? 4 : 2.8) * (pulse(age, 0.52, 1.03, 1.74) - settle);
   }
   base.hair +=
     2.8 *
