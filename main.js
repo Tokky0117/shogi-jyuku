@@ -1195,9 +1195,9 @@ var Board = class _Board {
    */
   hasPower(target, color, option) {
     return !!directions.find((dir) => {
-      let step = 0;
+      let step2 = 0;
       for (let square2 = target.neighbor(dir); square2.valid; square2 = square2.neighbor(dir)) {
-        step += 1;
+        step2 += 1;
         if (option && option.filled && square2.equals(option.filled)) {
           break;
         }
@@ -1211,7 +1211,7 @@ var Board = class _Board {
           }
           const rdir = reverseDirection(dir);
           const type = resolveMoveType(piece, rdir);
-          return type === MoveType.LONG || type === MoveType.SHORT && step === 1;
+          return type === MoveType.LONG || type === MoveType.SHORT && step2 === 1;
         }
       }
       return false;
@@ -2398,9 +2398,9 @@ var RecordMetadata = class {
    * @param key
    * @param value
    */
-  setStandardMetadata(key2, value) {
-    if (value) {
-      this.standard.set(key2, value);
+  setStandardMetadata(key2, value2) {
+    if (value2) {
+      this.standard.set(key2, value2);
     } else {
       this.standard.delete(key2);
     }
@@ -2423,9 +2423,9 @@ var RecordMetadata = class {
    * @param key
    * @param value
    */
-  setCustomMetadata(key2, value) {
-    if (value) {
-      this.custom.set(key2, value);
+  setCustomMetadata(key2, value2) {
+    if (value2) {
+      this.custom.set(key2, value2);
     } else {
       this.custom.delete(key2);
     }
@@ -2705,10 +2705,10 @@ var Record = class _Record {
     }
   }
   gotoNode(node2) {
-    const variation = [];
+    const variation2 = [];
     let first = node2;
     for (let p = node2; p.prev; p = p.prev) {
-      variation.unshift(p);
+      variation2.unshift(p);
       first = p.prev;
     }
     if (this.first !== first) {
@@ -2716,7 +2716,7 @@ var Record = class _Record {
     }
     const orgNode = this._current;
     this._goto(0);
-    for (const p of variation) {
+    for (const p of variation2) {
       this._goForward();
       this._switchBranchByIndex(p.branchIndex);
     }
@@ -3071,15 +3071,15 @@ var Record = class _Record {
     if (!node2) {
       return false;
     }
-    const route = [];
+    const route2 = [];
     for (let p = node2; p; p = p.prev) {
-      route[p.ply] = p;
+      route2[p.ply] = p;
     }
-    while (this._current !== route[this._current.ply]) {
+    while (this._current !== route2[this._current.ply]) {
       this.goBack();
     }
-    while (route.length > this._current.ply + 1) {
-      this.append(route[this._current.ply + 1].move);
+    while (route2.length > this._current.ply + 1) {
+      this.append(route2[this._current.ply + 1].move);
     }
     this.onChangePosition();
     return true;
@@ -3290,15 +3290,15 @@ var Record = class _Record {
   getSubtree() {
     const subtree = new _Record(this.position);
     for (const key2 of Object.values(RecordMetadataKey)) {
-      const value = this.metadata.getStandardMetadata(key2);
-      if (value) {
-        subtree.metadata.setStandardMetadata(key2, value);
+      const value2 = this.metadata.getStandardMetadata(key2);
+      if (value2) {
+        subtree.metadata.setStandardMetadata(key2, value2);
       }
     }
     for (const key2 of this.metadata.customMetadataKeys) {
-      const value = this.metadata.getCustomMetadata(key2);
-      if (value) {
-        subtree.metadata.setCustomMetadata(key2, value);
+      const value2 = this.metadata.getCustomMetadata(key2);
+      if (value2) {
+        subtree.metadata.setCustomMetadata(key2, value2);
       }
     }
     let p = this.current;
@@ -3480,15 +3480,15 @@ var Record = class _Record {
     if (activeNode === record2.first) {
       record2.goto(0);
     } else {
-      const route = [];
+      const route2 = [];
       for (let p = activeNode; p; p = p.prev) {
-        route[p.ply] = p;
+        route2[p.ply] = p;
       }
-      while (record2._current !== route[record2._current.ply]) {
+      while (record2._current !== route2[record2._current.ply]) {
         record2.goBack();
       }
-      while (route.length > record2._current.ply + 1) {
-        record2.append(route[record2._current.ply + 1].move);
+      while (route2.length > record2._current.ply + 1) {
+        record2.append(route2[record2._current.ply + 1].move);
       }
     }
     return record2;
@@ -3893,15 +3893,339 @@ var RecordFormatType;
   RecordFormatType2[RecordFormatType2["USEN"] = 6] = "USEN";
 })(RecordFormatType || (RecordFormatType = {}));
 
+// app/search.js
+var Search = class {
+  stop() {
+    this.worker?.terminate();
+    this.worker = null;
+    clearTimeout(this.timer);
+  }
+  run(position, options2, done, progress, fail, limit = 1e4) {
+    this.stop();
+    const worker = this.worker = new Worker("./engine.js");
+    worker.postMessage({ init: true, book: options2.book });
+    let results = [];
+    const finish2 = (move) => {
+      this.stop();
+      if (!move && !results[0]) return fail();
+      done(results.filter(Boolean), move || results[0].pv[0]);
+    };
+    worker.onerror = () => {
+      if (worker !== this.worker) return;
+      this.stop();
+      fail();
+    };
+    const started = performance.now();
+    this.timer = setTimeout(worker.onerror, limit);
+    worker.onmessage = ({ data }) => {
+      if (worker !== this.worker) return;
+      if (data.startsWith("error")) return worker.onerror();
+      if (data === "readyok") {
+        clearTimeout(this.timer);
+        this.timer = setTimeout(
+          () => finish2(),
+          Math.max(1, limit - performance.now() + started)
+        );
+        worker.postMessage([
+          "setoption name MultiPV value " + options2.count,
+          position,
+          "go " + options2.go
+        ]);
+        return;
+      }
+      if (data.startsWith("bestmove")) return finish2(data.split(" ")[1]);
+      const match = data.match(
+        /depth (\d+).*?multipv (\d+) score (cp|mate) ([-+]?\d+|[-+]) .*?pv (.+)/
+      );
+      if (!match) return;
+      const [, depth, rank, unit, raw, line] = match;
+      const score = Number(raw) || (raw === "-" ? -1 : raw === "+" ? 1 : 0);
+      const item = {
+        bound: data.includes("bound"),
+        depth: +depth,
+        unit,
+        score,
+        pv: line.trim().split(/\s+/).slice(0, 16)
+      };
+      if (!results[rank - 1] || !data.includes("bound"))
+        results[rank - 1] = item;
+      progress?.(results.filter(Boolean));
+    };
+  }
+};
+var levels = [
+  "3\u7D1A",
+  "2\u7D1A",
+  "1\u7D1A",
+  "\u521D\u6BB5",
+  "\u4E8C\u6BB5",
+  "\u4E09\u6BB5",
+  "\u56DB\u6BB5",
+  "\u4E94\u6BB5",
+  "\u516D\u6BB5"
+];
+function opponent(level) {
+  const nodes = [100, 250, 550, 1200, 3e3, 8e3, 24e3, 9e4, 0][level];
+  return {
+    count: level < 4 ? 4 : 1,
+    go: "btime 180000 wtime 180000 byoyomi 1000" + (nodes ? " nodes " + nodes : "")
+  };
+}
+function choose(rows, best, level) {
+  if (level >= 4 || rows.length < 2 || rows[0].unit === "mate") return best;
+  const choices = rows.filter(
+    (r) => r.unit === "cp" && r.score >= rows[0].score - [320, 210, 120, 60][level]
+  );
+  if (!choices.length || Math.random() < [0.3, 0.45, 0.6, 0.8][level])
+    return best;
+  return choices[Math.floor(Math.random() * choices.length)].pv[0];
+}
+
+// app/analysis.js
+var value = (r) => r.unit === "cp" ? r.score : Math.sign(r.score) * 1e5;
+function loss(g, ply) {
+  if (!ply || ply % 2 !== (g.side === "black" ? 1 : 0)) return;
+  const a = g.scores[ply - 1], b = g.scores[ply];
+  if (a && b) return (value(a) - value(b)) * (g.side === "black" ? 1 : -1);
+}
+function grade(g, ply) {
+  const delta = loss(g, ply);
+  if (delta == null) return "";
+  if (g.scores[ply - 1]?.pv?.[0] === g.moves[ply - 1]) return "\u6700\u5584\u624B";
+  if (delta >= 300) return "\u60AA\u624B";
+  if (delta >= 120) return "\u7591\u554F\u624B";
+  if (delta >= -80 && delta <= 40) return "\u597D\u624B";
+  return "";
+}
+function mistakes(g) {
+  const points = [];
+  for (let p = 1; p <= g.moves.length; p++)
+    if (grade(g, p) === "\u60AA\u624B") points.push(p - 1);
+  return points;
+}
+var Stability = class {
+  samples = [];
+  accept(rows, count = 3) {
+    const first = rows[0];
+    if (rows.length !== count || first.depth < 12 || rows.some((r) => r.depth !== first.depth || r.bound || !r.pv[0]))
+      return false;
+    const signature = first.unit + ":" + first.pv[0] + ":" + rows.map((r) => r.pv[0]).sort().join();
+    const last = this.samples.at(-1);
+    if (last?.depth === first.depth) return false;
+    if (!last || last.depth + 1 !== first.depth || last.signature !== signature)
+      this.samples = [];
+    this.samples.push({ signature, depth: first.depth, score: first.score });
+    this.samples = this.samples.slice(-3);
+    const vals = this.samples.map((r) => r.score);
+    return vals.length === 3 && (first.unit === "cp" ? Math.max(...vals) - Math.min(...vals) <= 9 : vals.every((v) => v === first.score));
+  }
+};
+var Analyst = class {
+  constructor(game2, onUpdate, options2 = {}) {
+    this.g = game2;
+    this.update = onUpdate;
+    this.runners = [new Search(), new Search()];
+    this.jobs = [null, null];
+    this.attempts = /* @__PURE__ */ new Map();
+    this.count = options2.count || (() => 3);
+    this.paused = true;
+  }
+  stop(i) {
+    this.runners[i].stop();
+    this.jobs[i] = null;
+  }
+  pause() {
+    this.paused = true;
+    this.stop(0);
+    this.stop(1);
+  }
+  focus(ply, replay) {
+    if (this.ply !== ply || this.replay !== replay) this.stop(0);
+    this.ply = ply;
+    this.replay = replay;
+    this.paused = false;
+    if (this.jobs[1]?.ply === ply) this.stop(1);
+    this.schedule();
+  }
+  schedule() {
+    if (this.paused) return;
+    const { g, ply, replay } = this;
+    const urgent = new Set(g.marks);
+    for (const p of mistakes(g)) {
+      urgent.add(p);
+      urgent.add(p + 1);
+    }
+    const seconds = (p) => urgent.has(p) || replay && p === ply ? 30 : 5;
+    const needed = (p) => !g.scores[p]?.stable && g.scores[p]?.unit !== "end" && (this.attempts.get(p) || 0) < seconds(p);
+    if (ply >= 0 && !this.jobs[0] && needed(ply))
+      this.start(0, ply, seconds(ply));
+    if (this.jobs[1]) return;
+    const priority = /* @__PURE__ */ new Map();
+    for (let p = 1; p <= g.moves.length; p++) {
+      const delta = loss(g, p);
+      if (delta > 0) {
+        priority.set(p - 1, delta);
+        priority.set(p, delta);
+      }
+    }
+    const pending = Array.from({ length: g.moves.length + 1 }, (_, p) => p).filter(
+      (p) => p !== ply && needed(p) && (replay || urgent.has(p) || !g.scores[p])
+    ).sort(
+      (a, b) => (priority.get(b) || 0) - (priority.get(a) || 0) || Number(urgent.has(b)) - Number(urgent.has(a)) || a - b
+    );
+    if (pending.length) this.start(1, pending[0], seconds(pending[0]));
+  }
+  start(slot, ply, seconds) {
+    const g = this.g, runner = this.runners[slot], test = new Stability();
+    const job = this.jobs[slot] = { ply, seconds };
+    const count = this.count(ply, g);
+    const position = "position startpos" + (ply ? " moves " + g.moves.slice(0, ply).join(" ") : "");
+    const finish2 = (rows = [], stable = false) => {
+      if (this.jobs[slot] !== job) return;
+      this.stop(slot);
+      this.attempts.set(ply, seconds);
+      record2(rows, stable);
+      this.schedule();
+      this.update(ply, true);
+    };
+    function record2(rows, stable = false) {
+      const lines2 = rows.filter((r) => !r.bound).map((r) => ({
+        depth: r.depth,
+        unit: r.unit,
+        score: r.score * (ply % 2 ? -1 : 1),
+        pv: r.pv.slice(0, 8)
+      }));
+      if (!lines2.length || rows[0].bound) return;
+      const old = g.scores[ply];
+      if (old?.depth > lines2[0].depth && !stable && old.lines?.length) return;
+      g.scores[ply] = { ...lines2[0], lines: lines2, stable };
+    }
+    if (!count) {
+      queueMicrotask(() => finish2());
+      return;
+    }
+    runner.run(
+      position,
+      { count, go: "movetime " + (seconds * 1e3 - 80) },
+      (rows) => finish2(rows),
+      (rows) => {
+        if (this.jobs[slot] !== job) return;
+        if (test.accept(rows, count)) return finish2(rows, true);
+        record2(rows);
+        this.update(ply, false);
+      },
+      () => finish2(),
+      seconds * 1e3
+    );
+  }
+};
+
+// app/codec.js
+var drops = "PLNSGBR";
+var ranks = "abcdefghi";
+var sq = (s) => (Number(s[0]) - 1) * 9 + ranks.indexOf(s[1]);
+var square = (n) => String(1 + Math.floor(n / 9)) + ranks[n % 9];
+function encodeMove(s) {
+  const from = s[1] === "*" ? 81 + drops.indexOf(s[0]) : sq(s);
+  return from * 81 + sq(s.slice(2)) + (s.endsWith("+") ? 8192 : 0);
+}
+function decodeMove(n) {
+  const from = Math.floor(n % 8192 / 81);
+  return (from >= 81 ? drops[from - 81] + "*" : square(from)) + square(n % 8192 % 81) + (n >= 8192 ? "+" : "");
+}
+function normalize(g) {
+  if (!g) return;
+  g.scores = { ...g.drafts, ...g.scores };
+  delete g.drafts;
+  g.marks ??= [];
+  return g;
+}
+function summary(g) {
+  const { id, started, finished, level, side: side2, book, rival: rival2, result, reason } = g;
+  return {
+    id,
+    started,
+    finished,
+    level,
+    side: side2,
+    book,
+    rival: rival2,
+    result,
+    reason,
+    length: g.moves.length,
+    problems: mistakes(g)
+  };
+}
+function pack(g) {
+  const { moves, marks, scores, drafts, ...meta } = g;
+  const words = [];
+  for (let ply = 0; ply <= moves.length; ply++) {
+    const s = scores[ply];
+    if (!s) {
+      words.push(0);
+      continue;
+    }
+    if (s.unit === "end") {
+      words.push(s.score > 0 ? 100 : 101);
+      continue;
+    }
+    const lines2 = s.lines?.length ? s.lines : [s];
+    words.push(lines2.length + (s.stable ? 8 : 0));
+    for (const l of lines2) {
+      const pv = (l.pv || []).slice(0, 8);
+      words.push(
+        (l.depth || 0) * 32 + (l.unit === "mate" ? 16 : 0) + pv.length,
+        l.score & 65535,
+        l.score >> 16,
+        ...pv.map(encodeMove)
+      );
+    }
+  }
+  return {
+    ...meta,
+    version: 2,
+    moves: Uint16Array.from(moves, encodeMove),
+    marks: new Uint32Array(marks),
+    analysis: new Uint16Array(words)
+  };
+}
+function unpack(raw) {
+  if (!raw || raw.version !== 2) return normalize(raw);
+  const { version, analysis: a, moves, marks, ...meta } = raw;
+  const scores = {};
+  let at = 0;
+  for (let p = 0; p <= moves.length; p++) {
+    const flag = a[at++];
+    if (!flag) continue;
+    if (flag >= 100) {
+      scores[p] = {
+        unit: "end",
+        text: meta.reason,
+        score: flag === 100 ? 1 : -1
+      };
+      continue;
+    }
+    const lines2 = [];
+    for (let i = 0; i < (flag & 7); i++) {
+      const h = a[at++], score = a[at++] | a[at++] << 16;
+      const pv = Array.from(a.subarray(at, at + (h & 15)), decodeMove);
+      at += pv.length;
+      lines2.push({ depth: h >> 5, unit: h & 16 ? "mate" : "cp", score, pv });
+    }
+    scores[p] = { ...lines2[0], lines: lines2, stable: !!(flag & 8) };
+  }
+  return {
+    ...meta,
+    scores,
+    marks: Array.from(marks),
+    moves: Array.from(moves, decodeMove)
+  };
+}
+
 // app/books.js
 var books = {
   peta: "\u65B0\u30DA\u30BF\u30B7\u30E7\u30C3\u30AF"
 };
-var square = (n) => String(Math.floor(n / 9) + 1) + "abcdefghi"[n % 9];
-function decode(n) {
-  const from = Math.floor(n % 8192 / 81);
-  return (from < 81 ? square(from) : "PLNSGBR"[from - 81] + "*") + square(n % 8192 % 81) + (n >= 8192 ? "+" : "");
-}
 async function lookup(position, id) {
   if (id === "none") return [];
   const sfen = position.sfen.split(" ").slice(0, 3).join(" ");
@@ -3920,7 +4244,7 @@ async function lookup(position, id) {
   }
   const moves = [];
   for (let i = left * 10; i < data.byteLength && data.getBigUint64(i) === hash; i += 10) {
-    const usi = decode(data.getUint16(i + 8));
+    const usi = decodeMove(data.getUint16(i + 8));
     const move = position.createMoveByUSI(usi);
     if (move && position.isValidMove(move)) moves.push(usi);
   }
@@ -3948,7 +4272,8 @@ var strategies = {
   fourth: "\u56DB\u9593\u98DB\u8ECA",
   third: "\u4E09\u9593\u98DB\u8ECA",
   central: "\u4E2D\u98DB\u8ECA",
-  opposite: "\u5411\u304B\u3044\u98DB\u8ECA"
+  opposite: "\u5411\u304B\u3044\u98DB\u8ECA",
+  surprise: "\u9B3C\u6BBA\u3057"
 };
 var lines = {
   yagura: [
@@ -4005,6 +4330,19 @@ for (const [id, rook] of Object.entries({
     );
   }
 }
+var traps = [
+  "7g7f 3c3d 8i7g 8c8d 7g6e 8d8e 7f7e 8e8f 7e7d",
+  "7g7f 8c8d 8i7g 3c3d 7g6e 8d8e 7f7e",
+  "7g7f 8c8d 8i7g 8d8e 7g6e"
+];
+lines.surprise = [...traps];
+for (const start2 of ["7g7f", "2g2f"]) {
+  const reply = start2 === "7g7f" ? "2g2f" : "7g7f";
+  for (const third of ["2f2e", "6i7h", "4i5h"])
+    lines.surprise.push(
+      [start2, "3c3d", reply, "2a3c", third, "3c4e"].join(" ")
+    );
+}
 var tables = /* @__PURE__ */ new Map();
 function strategyMove(id, sfen) {
   if (!lines[id]) return;
@@ -4024,122 +4362,168 @@ function strategyMove(id, sfen) {
   return tables.get(id).get(sfen);
 }
 
-// app/search.js
-var Search = class {
-  stop() {
-    this.worker?.terminate();
-    this.worker = null;
-    clearTimeout(this.timer);
-  }
-  run(position, options2, done, progress, fail, limit = 1e4) {
-    this.stop();
-    const worker = this.worker = new Worker("./engine.js");
-    worker.postMessage({ init: true, book: options2.book });
-    let results = [];
-    const finish2 = (move) => {
-      this.stop();
-      if (!move && !results[0]) return fail();
-      done(results.filter(Boolean), move || results[0].pv[0]);
-    };
-    worker.onerror = () => {
-      this.stop();
-      fail();
-    };
-    const started = performance.now();
-    this.timer = setTimeout(worker.onerror, limit);
-    worker.onmessage = ({ data }) => {
-      if (worker !== this.worker) return;
-      if (data.startsWith("error")) return worker.onerror();
-      if (data === "readyok") {
-        clearTimeout(this.timer);
-        this.timer = setTimeout(
-          () => finish2(),
-          Math.max(1, limit - performance.now() + started)
-        );
-        worker.postMessage([
-          "setoption name MultiPV value " + options2.count,
-          position,
-          "go " + options2.go
-        ]);
-        return;
-      }
-      if (data.startsWith("bestmove")) return finish2(data.split(" ")[1]);
-      const match = data.match(
-        /depth (\d+).*?multipv (\d+) score (cp|mate) ([-+]?\d+|[-+]) .*?pv (.+)/
-      );
-      if (!match) return;
-      const [, depth, rank, unit, raw, line] = match;
-      const score = Number(raw) || (raw === "-" ? -1 : raw === "+" ? 1 : 0);
-      const item = {
-        depth: +depth,
-        unit,
-        score,
-        pv: line.trim().split(/\s+/).slice(0, 16)
-      };
-      if (!results[rank - 1] || !data.includes("bound"))
-        results[rank - 1] = item;
-      progress?.(results.filter(Boolean));
-    };
-  }
-};
-var analysis = { count: 1, go: "movetime 9900" };
-var levels = [
-  "3\u7D1A",
-  "2\u7D1A",
-  "1\u7D1A",
-  "\u521D\u6BB5",
-  "\u4E8C\u6BB5",
-  "\u4E09\u6BB5",
-  "\u56DB\u6BB5",
-  "\u4E94\u6BB5",
-  "\u516D\u6BB5"
-];
-function opponent(level) {
-  const nodes = [100, 250, 550, 1200, 3e3, 8e3, 24e3, 9e4, 0][level];
-  return {
-    count: level < 4 ? 4 : 1,
-    go: "btime 180000 wtime 180000 byoyomi 1000" + (nodes ? " nodes " + nodes : "")
-  };
-}
-function choose(rows, best, level) {
-  if (level >= 4 || rows.length < 2 || rows[0].unit === "mate") return best;
-  const choices = rows.filter(
-    (r) => r.unit === "cp" && r.score >= rows[0].score - [320, 210, 120, 60][level]
-  );
-  if (!choices.length || Math.random() < [0.3, 0.45, 0.6, 0.8][level])
-    return best;
-  return choices[Math.floor(Math.random() * choices.length)].pv[0];
-}
-
 // app/storage.js
-var db = new Promise((resolve, reject) => {
-  const request = indexedDB.open("shogi-jyuku", 1);
-  request.onupgradeneeded = () => request.result.createObjectStore("history", { keyPath: "id" });
-  request.onerror = () => reject(request.error);
-  request.onsuccess = () => resolve(request.result);
-});
 var key = "jyuku:playing";
-var restore = () => JSON.parse(localStorage.getItem(key) || "null");
+var restore = () => normalize(JSON.parse(localStorage.getItem(key) || "null"));
 function snapshot(game2) {
   localStorage.setItem(key, JSON.stringify(game2));
 }
+var db = new Promise((resolve, reject) => {
+  const request = indexedDB.open("shogi-jyuku", 2);
+  request.onupgradeneeded = ({ oldVersion }) => {
+    const database = request.result;
+    const index2 = database.createObjectStore("summary", { keyPath: "id" });
+    if (!oldVersion) database.createObjectStore("history", { keyPath: "id" });
+    else {
+      const cursor = request.transaction.objectStore("history").openCursor();
+      cursor.onsuccess = () => {
+        const row = cursor.result;
+        if (!row) return;
+        index2.put(summary(unpack(row.value)));
+        row.continue();
+      };
+    }
+  };
+  request.onerror = () => reject(request.error);
+  request.onsuccess = () => {
+    request.result.onversionchange = () => request.result.close();
+    resolve(request.result);
+  };
+});
 async function archive(game2) {
+  const data = pack(game2), info = summary(game2);
   const database = await db;
   await new Promise((resolve, reject) => {
-    const tx = database.transaction("history", "readwrite");
+    const tx = database.transaction(["history", "summary"], "readwrite");
     tx.oncomplete = resolve;
     tx.onabort = () => reject(tx.error);
-    tx.objectStore("history").put(game2);
+    tx.objectStore("history").put(data);
+    tx.objectStore("summary").put(info);
   });
-  if (restore()?.id === game2.id) localStorage.removeItem(key);
+  if (restore()?.id === data.id) localStorage.removeItem(key);
 }
-async function list() {
+async function read(store, id) {
   const database = await db;
   return new Promise((resolve, reject) => {
-    const request = database.transaction("history").objectStore("history").getAll();
+    const source = database.transaction(store).objectStore(store);
+    const request = id === void 0 ? source.getAll() : source.get(id);
     request.onerror = () => reject(request.error);
-    request.onsuccess = () => resolve(request.result.sort((a, b) => b.finished - a.finished));
+    request.onsuccess = () => resolve(request.result);
   });
+}
+var loadGame = async (id) => unpack(await read("history", id));
+var list = async () => (await read("summary")).sort((a, b) => b.finished - a.finished);
+
+// app/rivals.js
+var rivals = [
+  ["\u6FAA", "\u632F\u308A\u98DB\u8ECA\u30D0\u30E9\u30F3\u30B9\u6D3E", "fourth"],
+  ["\u96BC", "\u5C45\u98DB\u8ECA\u6025\u6226\u6D3E", "yokofu"],
+  ["\u96EA", "\u632F\u308A\u98DB\u8ECA\u6301\u4E45\u6226\u6D3E", "opposite"],
+  ["\u5F8B", "\u5C45\u98DB\u8ECA\u30D0\u30E9\u30F3\u30B9\u6D3E", "kakugawari"],
+  ["\u831C", "\u632F\u308A\u98DB\u8ECA\u6025\u6226\u6D3E", "third"],
+  ["\u5B97\u7384", "\u5C45\u98DB\u8ECA\u6301\u4E45\u6226\u6D3E", "yagura"],
+  ["\u7D2B\u4E43", "\u5947\u8972\u578B", "surprise"],
+  ["\u60A0", "\u30AA\u30FC\u30EB\u30E9\u30A6\u30F3\u30C0\u30FC", null]
+];
+function opening(id) {
+  const choices = Object.keys(strategies).filter((k) => k !== "surprise");
+  return rivals[id][2] || choices[Math.floor(Math.random() * choices.length)];
+}
+var fabrics = [
+  "#705852",
+  "#405c54",
+  "#3e5678",
+  "#284843",
+  "#5a3757",
+  "#913b30",
+  "#283556",
+  "#252532",
+  "#302337"
+];
+var seams = [
+  "#c7afa0",
+  "#a3cabf",
+  "#c3d7e3",
+  "#c19750",
+  "#e9ca95",
+  "#edbb62",
+  "#c3d2eb",
+  "#ebce89",
+  "#f1c65d"
+];
+function haori(id, n) {
+  const x = [53, 51, 50, 51, 52, 49, 50, 51][id];
+  const dx = n % 3, length = 13 + dx * 2 + Math.floor(n / 3) * 2;
+  const gold = seams[n], cloth = fabrics[n];
+  const sides = [0, 1].map((mirror) => {
+    const edge = length - 6;
+    return '<g transform="translate(' + x + " 0) scale(" + (mirror ? -1 : 1) + ' 1)"><path fill="' + cloth + '" stroke="#211f28" stroke-width=".45" d="M-16 68 Q-20 71 -34 76 Q-42 79 -47 101 H-' + edge + ' L-13 84Z"/><path d="M-16 69 Q-19 82 -' + length + ' 101" fill="none" stroke="' + gold + '" stroke-width="' + (1 + dx * 0.4) + '"/>' + (n > 2 ? '<path d="M-20 72 Q-23 86 -' + (length + 4) + ' 101" fill="none" stroke="' + gold + '" stroke-width=".55"/>' : "") + (n > 4 ? '<path d="M-44 96 L-33 85 -22 96 -33 107 Z M-41 96 L-33 88 -25 96 -33 104 Z" fill="none" stroke="' + gold + '" stroke-width=".65"/>' : "") + (dx === 2 ? '<circle cx="-31" cy="83" r="2.6" fill="' + gold + '"/>' : "") + "</g>";
+  }).join("");
+  return '<svg viewBox="0 0 100 100" aria-hidden="true">' + sides + '<path d="M' + (x - 17) + " 88 Q" + x + " 96 " + (x + 17) + ' 88" stroke="' + gold + '" fill="none" stroke-width="1.25"/><circle cx="' + x + '" cy="92" r="' + (1.5 + n / 5) + '" fill="' + gold + '"/></svg>';
+}
+function dress(target, id, rank) {
+  if (!rivals[id]) {
+    target.replaceChildren();
+    return;
+  }
+  const portrait = document.createElement("div");
+  portrait.className = "actor sheet" + (id < 4 ? 1 : 2);
+  portrait.style.setProperty("--col", id % 4 * 100 / 3 + "%");
+  portrait.setAttribute("aria-hidden", "true");
+  portrait.innerHTML = haori(id, rank);
+  target.replaceChildren(portrait);
+  if (!masks.has(id)) masks.set(id, silhouette(id));
+  masks.get(id).then((src) => {
+    portrait.style.setProperty("--mask", "url(" + src + ")");
+  }).catch(() => masks.delete(id));
+}
+var masks = /* @__PURE__ */ new Map();
+async function silhouette(id) {
+  const sprite = new Image();
+  sprite.src = "opponents" + (id < 4 ? 1 : 2) + ".webp";
+  await sprite.decode();
+  const canvas = document.createElement("canvas"), w = canvas.width = 312;
+  canvas.height = w * 4;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  const size = sprite.naturalWidth / 4;
+  for (let y = 0; y < 4; y++) {
+    let visit = function(i) {
+      const p = i * 4;
+      if (data[p + 3] && data[p] > 232 && data[p + 1] > 226 && data[p + 2] > 211) {
+        data[p + 3] = 0;
+        queue.push(i);
+      }
+    };
+    ctx.drawImage(
+      sprite,
+      size * (id % 4) + 1,
+      size * y + 1,
+      size - 2,
+      size - 2,
+      0,
+      y * w,
+      w,
+      w
+    );
+    const img = ctx.getImageData(0, y * w, w, w), data = img.data;
+    const queue = [];
+    for (let k = 0; k < w; k++) {
+      visit(k);
+      visit(w * k);
+      visit(w * k + w - 1);
+    }
+    while (queue.length) {
+      const i = queue.pop();
+      if (i % w) visit(i - 1);
+      if ((i + 1) % w) visit(i + 1);
+      if (i >= w) visit(i - w);
+      if (i < w * w - w) visit(i + w);
+    }
+    for (let i = 0; i < data.length; i += 4)
+      data[i] = data[i + 1] = data[i + 2] = 255;
+    ctx.putImageData(img, 0, y * w);
+  }
+  return canvas.toDataURL();
 }
 
 // app/main.js
@@ -4157,36 +4541,54 @@ function button(text, cls, action) {
   return el;
 }
 var label = (c) => c === "black" ? "\u25B2 \u5148\u624B" : "\u25B3 \u5F8C\u624B";
-var ranks = "\u4E00\u4E8C\u4E09\u56DB\u4E94\u516D\u4E03\u516B\u4E5D";
+var ranks2 = "\u4E00\u4E8C\u4E09\u56DB\u4E94\u516D\u4E03\u516B\u4E5D";
 var cpu = new Search();
-var evaluator = new Search();
-var review = new Search();
 var game;
 var record;
 var screen;
-var side = "black";
 var index = 0;
+var side = "black";
+var rival = 0;
 var selection = null;
 var options = [];
 var epoch = 0;
-var provisional = {};
+var analyst;
+var flashed = -1;
 var flashTimer;
-var searching = null;
-var failed = /* @__PURE__ */ new Set();
-var saving = false;
+var idleTimer;
+var saveTimer;
+var noticeTimer;
+var generation = 0;
+var variation = null;
+var task;
+var taskList = [];
+var solving = false;
+var route;
+var currentGames = [];
 var ongoing = () => game && !game.result;
-var human = () => ongoing() && record.position.color === game.side;
-var description = (g) => label(g.side) + " \u30FB \u30A2\u30DE" + levels[g.level] + " \u30FB " + strategyName(g.book);
-function notice(message = "") {
-  $("notice").hidden = !message;
-  $("notice").textContent = message;
+var human = () => game && record.position.color === game.side && (screen === "live" && ongoing() || screen === "tasks" && solving);
+var person = (g) => rivals[g.rival]?.[0] || "CPU";
+var about = (g) => person(g) + " " + levels[g.level];
+function notice(text = "") {
+  clearTimeout(noticeTimer);
+  $("notice").textContent = text;
+  $("notice").hidden = !text;
+  if (text) noticeTimer = setTimeout(() => notice(), 4e3);
 }
 function save() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  if (!game || !["review", "live"].includes(screen)) return;
+  if (game.result)
+    return archive(game).catch(() => notice("\u68CB\u8B5C\u3092\u4FDD\u5B58\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F"));
   try {
     snapshot(game);
   } catch {
-    notice("\u4E00\u6642\u4FDD\u5B58\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002\u30D6\u30E9\u30A6\u30B6\u306E\u7A7A\u304D\u5BB9\u91CF\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002");
+    notice("\u4E00\u6642\u4FDD\u5B58\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F");
   }
+}
+function delayedSave() {
+  if (!saveTimer) saveTimer = setTimeout(save, 750);
 }
 function buildRecord(g, ply = g.moves.length) {
   const r = new Record();
@@ -4215,64 +4617,211 @@ function hasMove(p) {
     (t) => p.hand(p.color).count(t) && legalFrom(p, t).length
   );
 }
+function pvCount(ply, source = game) {
+  const p = buildRecord(source, ply).position;
+  let count = 0;
+  for (const from of [
+    ...p.board.listSquaresByColor(p.color),
+    ...handPieceTypes.filter((t) => p.hand(p.color).count(t))
+  ]) {
+    count += legalFrom(p, from).length;
+    if (count >= 3) return 3;
+  }
+  return count;
+}
+function navigate(page, params = {}, replace = false) {
+  const hash = "#" + new URLSearchParams({ page, ...params });
+  history[replace ? "replaceState" : "pushState"](null, "", hash);
+  routePage();
+}
 function change(view) {
   screen = view;
-  $("table").hidden = view === "archive";
-  $("setup").hidden = view !== "setup";
-  $("play").hidden = view !== "live" && view !== "review";
-  $("archive").hidden = view !== "archive";
-  $("history").classList.toggle("on", view === "archive" || view === "review");
-  $("home").classList.toggle("on", view === "setup" || view === "live");
-  $("tools").hidden = view !== "live";
-  $("review").hidden = $("again").hidden = view !== "review";
-  $("flash").textContent = "";
-  selection = null;
+  const playing = ["live", "review", "tasks"].includes(view);
+  document.body.dataset.view = view;
+  for (const el of document.querySelectorAll("#app > section"))
+    el.hidden = el.id !== (playing ? "table" : view);
+  if (!playing) return;
+  for (const [id, name] of Object.entries({
+    stage: "live",
+    reviewTop: "review",
+    taskTop: "tasks",
+    livePanel: "live",
+    reviewPanel: "review",
+    taskPanel: "tasks"
+  }))
+    $(id).hidden = view !== name;
+}
+var remaining;
+function leave(nextPage) {
+  clearTimeout(scrollTimer);
+  if (screen === "live" || screen === "review") save();
+  if (nextPage === "review" || nextPage === "live" || nextPage === "tasks") {
+    remaining?.pause();
+    remaining = null;
+  } else if (analyst && game?.result) {
+    const g = game;
+    remaining = analyst;
+    remaining.pause();
+    remaining.update = (_, done) => {
+      if (done)
+        archive(g).catch(() => notice("\u89E3\u6790\u7D50\u679C\u3092\u4FDD\u5B58\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F"));
+    };
+    remaining.focus(-1, false);
+    analyst = null;
+  }
+  analyst?.pause();
+  analyst = null;
+  cpu.stop();
+  epoch++;
+  clearTimeout(flashTimer);
+  clearTimeout(idleTimer);
+  $("stage").className = "";
+  delete $("stage").dataset.verdict;
+  $("promote").close();
+  notice();
+  game = record = variation = selection = null;
   options = [];
-  review.stop();
-  if (!ongoing()) stopAnalysis();
-  if (view !== "archive") render();
+}
+function filters() {
+  return Object.fromEntries(
+    [...route].filter(([k]) => ["tab", "book", "p"].includes(k))
+  );
+}
+async function routePage() {
+  const token = ++generation;
+  route = new URLSearchParams(location.hash.slice(1));
+  const name = route.get("page");
+  leave(name);
+  try {
+    if (name === "settings") return change("settings");
+    if (name === "setup") return setup();
+    if (name === "live") {
+      const data = restore();
+      if (data && !data.result) return resume(data);
+      return navigate("title", {}, true);
+    }
+    if (name === "archive" || name === "tasks" || name === "review") {
+      if (name === "review") {
+        const data = await loadGame(route.get("id") || "");
+        if (token !== generation) return;
+        if (data)
+          return openReview(
+            data,
+            Math.min(
+              data.moves.length,
+              Math.max(0, parseInt(route.get("ply")) || 0)
+            )
+          );
+        return navigate("archive", filters(), true);
+      }
+      const games = await list();
+      if (token !== generation) return;
+      if (name === "tasks") {
+        taskList = games.flatMap(
+          (g) => g.problems.map((ply) => ({ id: g.id, ply }))
+        );
+        return nextTask(0);
+      }
+      currentGames = games;
+      change("archive");
+      renderArchive();
+      return;
+    }
+    change("title");
+  } catch (err) {
+    console.error(err);
+    change("title");
+    notice("\u5BFE\u5C40\u30C7\u30FC\u30BF\u3092\u8AAD\u307F\u8FBC\u3081\u307E\u305B\u3093\u3067\u3057\u305F");
+  }
 }
 function setup() {
-  if (saving) return;
-  game = null;
-  record = new Record();
-  index = 0;
   change("setup");
+  const existing = restore(), saved = existing && !existing.result;
+  $("config").hidden = !!saved;
+  $("resumeInfo").hidden = !saved;
+  $("start").textContent = saved ? "\u5BFE\u5C40\u3092\u518D\u958B" : "\u5BFE\u5C40\u958B\u59CB";
+  if (saved) {
+    const img = node("div", "", "savedImg");
+    dress(img, existing.rival, existing.level);
+    $("resumeInfo").replaceChildren(
+      img,
+      node("h3", about(existing)),
+      node(
+        "p",
+        strategyName(existing.book) + "\u3000" + existing.moves.length + "\u624B\u76EE"
+      )
+    );
+    return;
+  }
+  orient(side);
+  showRival(rival);
 }
-function orient(c) {
-  side = c;
-  for (const id of ["black", "white"]) $(id).classList.toggle("on", c === id);
-  if (screen === "setup") render();
+function showRival(id) {
+  rival = (id + 8) % 8;
+  const [name, type, book] = rivals[rival];
+  $("rivalName").textContent = name;
+  $("style").textContent = type + (book ? "\u3000" + strategies[book] : "");
+  dress($("profile"), rival, +$("level").value);
+  $("roster").replaceChildren(
+    ...rivals.map(([name2], i) => {
+      const b = button(name2, "", () => showRival(i));
+      b.setAttribute("aria-pressed", i === rival);
+      return b;
+    })
+  );
+}
+function orient(color) {
+  side = color;
+  for (const c of ["black", "white"])
+    $(c).setAttribute("aria-pressed", c === side);
 }
 function start() {
-  if (ongoing() || saving) return;
-  const choice = $("book").value;
-  const ids = Object.keys(strategies);
-  const book = choice === "random" ? ids[Math.floor(Math.random() * ids.length)] : choice;
-  resume({
-    id: crypto.randomUUID(),
-    side,
-    level: +$("level").value,
-    book,
-    effects: $("effects").checked,
-    moves: [],
-    marks: [],
-    scores: {},
-    drafts: {},
-    started: Date.now()
-  });
+  const saved = restore();
+  if (!saved || saved.result) {
+    try {
+      snapshot({
+        id: crypto.randomUUID(),
+        side,
+        level: +$("level").value,
+        rival,
+        book: opening(rival),
+        effects: $("effects").checked,
+        moves: [],
+        marks: [],
+        scores: {},
+        started: Date.now()
+      });
+    } catch {
+      notice("\u4E00\u6642\u4FDD\u5B58\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F");
+      return;
+    }
+  }
+  navigate("live");
+}
+function blink() {
+  if (!game?.effects || screen !== "live") return;
+  idleTimer = setTimeout(
+    () => {
+      $("stage").classList.add("blink");
+      idleTimer = setTimeout(() => {
+        $("stage").classList.remove("blink");
+        blink();
+      }, 140);
+    },
+    2800 + Math.random() * 3100
+  );
 }
 function resume(data) {
-  flashed = data.moves.length;
   game = data;
-  game.drafts ??= {};
-  epoch++;
-  provisional = {};
-  failed.clear();
   record = buildRecord(game);
-  index = game.moves.length;
-  save();
+  index = flashed = game.moves.length;
   change("live");
+  $("stage").classList.toggle("moving", game.effects);
+  dress($("backdrop"), game.rival, game.level);
+  $("name").textContent = about(game);
+  $("opening").textContent = strategyName(game.book);
+  blink();
+  analyst = new Analyst(game, update, { count: pvCount });
   advance();
 }
 function select(from) {
@@ -4281,7 +4830,7 @@ function select(from) {
   drawBoard();
 }
 function clickSquare(square2) {
-  if (screen !== "live" || !human()) return;
+  if (!human()) return;
   const p = record.position;
   if (p.board.at(square2)?.color === p.color)
     return select(selection?.usi === square2.usi ? null : square2);
@@ -4301,7 +4850,7 @@ function clickSquare(square2) {
 }
 function drawBoard() {
   const p = record.position;
-  const bottom = screen === "setup" ? side : game.side;
+  const bottom = game.side;
   const flip = bottom === "white";
   const cells = flip ? [...Square.all].reverse() : Square.all;
   const last = record.current.move?.to;
@@ -4309,23 +4858,23 @@ function drawBoard() {
     ...[...flip ? "123456789" : "987654321"].map((c) => node("small", c))
   );
   $("ranks").replaceChildren(
-    ...(flip ? [...ranks].reverse() : [...ranks]).map((c) => node("small", c))
+    ...(flip ? [...ranks2].reverse() : [...ranks2]).map((c) => node("small", c))
   );
   $("board").replaceChildren(
-    ...cells.map((sq, i) => {
-      const piece = p.board.at(sq);
-      const el = button("", "cell", () => clickSquare(sq));
+    ...cells.map((sq2, i) => {
+      const piece = p.board.at(sq2);
+      const el = button("", "cell", () => clickSquare(sq2));
       if ([20, 23, 47, 50].includes(i)) el.classList.add("star");
-      if (last?.equals(sq)) el.classList.add("last");
-      if (selection?.usi === sq.usi) el.classList.add("selected");
-      if (options.some((m) => m.to.equals(sq)))
+      if (last?.equals(sq2)) el.classList.add("last");
+      if (selection?.usi === sq2.usi) el.classList.add("selected");
+      if (options.some((m) => m.to.equals(sq2)))
         el.classList.add("target", piece ? "capture" : "empty");
       const name = piece ? pieceTypeToStringForBoard(piece.type) : "";
       el.setAttribute(
         "aria-label",
-        sq.file + ranks[sq.rank - 1] + (piece ? " " + label(piece.color) + " " + name : "")
+        sq2.file + ranks2[sq2.rank - 1] + (piece ? " " + label(piece.color) + " " + name : "")
       );
-      el.dataset.square = sq.usi;
+      el.dataset.square = sq2.usi;
       if (piece) {
         const stone = node("span", "", "stone");
         if (piece.color !== bottom) stone.classList.add("flip");
@@ -4344,12 +4893,7 @@ function drawBoard() {
   ]) {
     const area = $(id);
     area.classList.toggle("active", p.color === c && screen === "live");
-    area.replaceChildren(
-      node(
-        "strong",
-        (c === "black" ? "\u25B2 " : "\u25B3 ") + (bottom === c ? "\u3042\u306A\u305F" : "CPU")
-      )
-    );
+    area.replaceChildren();
     for (const t of [...handPieceTypes].reverse()) {
       const n = p.hand(c).count(t);
       if (!n) continue;
@@ -4359,13 +4903,13 @@ function drawBoard() {
         () => select(t === selection ? null : t)
       );
       if (n > 1) el.append(node("sup", n));
-      el.disabled = screen !== "live" || c !== bottom || !human();
+      el.disabled = c !== bottom || !human();
       area.append(el);
     }
-    if (area.childElementCount === 1) area.append(node("small", "\u6301\u3061\u99D2\u306A\u3057"));
   }
 }
 function play(move) {
+  if (screen === "tasks") return answer(move);
   if (!ongoing() || !record.append(move)) return;
   game.moves.push(move.usi);
   index = game.moves.length;
@@ -4387,8 +4931,8 @@ function advance() {
     return finish(reverseColor(p.color), p.checked ? "\u8A70\u307F" : "\u5408\u6CD5\u624B\u306A\u3057");
   if (judgeJishogiDeclaration("general27", p, p.color) === "win")
     return finish(p.color, "\u5165\u7389\u5BA3\u8A00\u52DD\u3061");
-  if (screen === "live") render();
-  queueAnalysis();
+  analyst.focus(index, false);
+  render();
   if (!human()) cpuTurn();
 }
 async function cpuTurn() {
@@ -4443,63 +4987,39 @@ async function cpuTurn() {
     Math.max(1, 9800 - (performance.now() - since))
   );
 }
-async function storeFinal() {
-  saving = true;
-  $("again").disabled = true;
-  $("history").disabled = true;
-  try {
-    await archive(game);
-  } catch {
-    notice(
-      "\u5C65\u6B74\u306E\u4FDD\u5B58\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002\u7A7A\u304D\u5BB9\u91CF\u3092\u78BA\u4FDD\u3057\u3066\u518D\u8AAD\u307F\u8FBC\u307F\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
-    );
-    return;
-  } finally {
-    saving = false;
-    $("history").disabled = false;
-  }
-  $("again").disabled = false;
-}
-function finish(winner, reason) {
+async function finish(winner, reason) {
   if (!ongoing()) return;
-  epoch++;
+  const token = ++epoch, g = game;
   cpu.stop();
-  stopAnalysis();
-  game.finished = Date.now();
-  game.result = !winner ? "\u5F15\u304D\u5206\u3051" : winner === game.side ? "\u52DD\u3061" : "\u8CA0\u3051";
-  game.reason = reason;
+  analyst.pause();
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  g.finished = Date.now();
+  g.result = !winner ? "\u5F15\u304D\u5206\u3051" : winner === g.side ? "\u52DD\u3061" : "\u8CA0\u3051";
+  g.reason = reason;
   if (reason === "\u8A70\u307F" || reason === "\u5408\u6CD5\u624B\u306A\u3057")
-    game.scores[index] = {
+    g.scores[index] = {
       unit: "end",
       text: reason,
       score: winner === "black" ? 1 : -1
     };
-  save();
-  const stored = storeFinal();
-  if (screen !== "archive") openReview(game, index);
-  else
-    stored.then(() => {
-      if (screen === "archive") historyView();
-    });
+  try {
+    snapshot(g);
+    await archive(g);
+  } catch {
+    notice("\u68CB\u8B5C\u306E\u4FDD\u5B58\u306B\u5931\u6557\u3057\u307E\u3057\u305F");
+    return;
+  }
+  if (token === epoch) navigate("review", { id: g.id, ply: index }, true);
 }
 function mark() {
   if (!ongoing()) return;
-  const ply = game.moves.length;
-  if (!game.marks.includes(ply)) {
-    game.marks.push(ply);
+  if (!game.marks.includes(index)) {
+    game.marks.push(index);
     save();
+    analyst.schedule();
   }
-  flash("\u8981\u691C\u8A0E\u30FB" + ply + "\u624B\u76EE");
-  renderInfo();
-}
-function flash(text, bad = false) {
-  clearTimeout(flashTimer);
-  $("flash").textContent = text;
-  $("flash").className = bad ? "bad" : "";
-  flashTimer = setTimeout(() => $("flash").textContent = "", 1300);
-}
-function normalized(row, ply) {
-  return { ...row, score: row.score * (ply % 2 ? -1 : 1) };
+  renderLive();
 }
 function format(row) {
   if (!row) return "\u2014";
@@ -4508,289 +5028,375 @@ function format(row) {
     return (row.score > 0 ? "\u5148\u624B" : "\u5F8C\u624B") + "\u306B\u8A70\u307F\u7B4B";
   return (row.score > 0 ? "+" : "") + row.score;
 }
-function scoreAt(ply) {
-  return provisional[ply] || game.scores[ply] || game.drafts[ply];
-}
-function grade(ply) {
-  if (ply < 1 || ply % 2 !== (game.side === "black" ? 1 : 0)) return;
-  const before = scoreAt(ply - 1), after = scoreAt(ply);
-  if (!before || !after) return;
-  if (before.pv?.[0] === game.moves[ply - 1]) return "\u6700\u5584\u624B";
-  const sign = game.side === "black" ? 1 : -1;
-  const value = (row) => sign * (row.unit === "cp" ? row.score : Math.sign(row.score) * 1e5);
-  const loss = value(before) - value(after);
-  if (loss >= 300) return "\u60AA\u624B";
-  if (loss >= 120) return "\u7591\u554F\u624B";
-  if (loss <= 40 && loss >= -80) return "\u597D\u624B";
-}
-var flashed = -1;
-function stopAnalysis() {
-  evaluator.stop();
-  searching = null;
-}
-function queueAnalysis() {
-  if (!game || !ongoing() && screen !== "review") return;
-  const missing = Array.from(
-    { length: game.moves.length + 1 },
-    (_, i) => i
-  ).filter(
-    (i) => !game.scores[i] && !failed.has(i) && (ongoing() || i !== index)
-  );
-  const fresh = missing.find((i) => !game.drafts[i]);
-  const ply = fresh ?? missing.at(-1);
-  if (searching !== null) {
-    if (fresh === void 0 || fresh === searching || !game.drafts[searching])
-      return;
-    stopAnalysis();
+function update(ply, done) {
+  if (!analyst) return;
+  if (done) save();
+  else delayedSave();
+  if (screen === "review") {
+    renderInfo();
+    return;
   }
-  if (ply === void 0) return;
-  searching = ply;
-  function update(rows, complete) {
-    const row = rows[0];
-    if (row) {
-      const result = normalized(row, ply);
-      if (complete) {
-        game.scores[ply] = result;
-        delete game.drafts[ply];
-        delete provisional[ply];
-        if (ongoing()) save();
-        else
-          archive(game).catch(() => notice("\u89E3\u6790\u7D50\u679C\u3092\u4FDD\u5B58\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F\u3002"));
-      } else {
-        if (!game.drafts[ply] || result.depth >= game.drafts[ply].depth)
-          provisional[ply] = result;
-        if (result.depth >= 7 && !game.drafts[ply]) {
-          game.drafts[ply] = result;
-          if (ongoing()) save();
-        }
-      }
-    }
-    if (screen === "live" || screen === "review") renderInfo();
-    if (screen === "live" && game.effects) {
-      const mine = index % 2 === (game.side === "black" ? 1 : 0) ? index : index - 1;
-      const verdict = grade(mine);
-      if (verdict && mine > flashed && Math.min(scoreAt(mine - 1).depth, scoreAt(mine).depth) >= 7) {
-        flashed = mine;
-        flash(verdict, verdict === "\u60AA\u624B" || verdict === "\u7591\u554F\u624B");
-      }
-    }
-    if (complete) {
-      if (!row) failed.add(ply);
-      searching = null;
-    }
-    queueAnalysis();
-  }
-  evaluator.run(
-    positionCommand(ply),
-    analysis,
-    (r) => update(r, true),
-    (r) => update(r, false),
-    () => update([], true)
-  );
+  if (screen !== "live") return;
+  renderLive();
+  const mine = index % 2 === (game.side === "black" ? 1 : 0) ? index : index - 1;
+  const verdict = grade(game, mine);
+  if (!game.effects || mine <= flashed || !verdict || Math.min(game.scores[mine - 1].depth, game.scores[mine].depth) < 7)
+    return;
+  flashed = mine;
+  const mood = verdict === "\u60AA\u624B" ? "smile" : verdict === "\u7591\u554F\u624B" ? "" : "surprise";
+  const stage = $("stage");
+  stage.classList.remove("smile", "surprise");
+  if (mood) stage.classList.add(mood);
+  stage.dataset.verdict = verdict;
+  $("last").textContent = verdict;
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => {
+    stage.classList.remove("smile", "surprise");
+    delete stage.dataset.verdict;
+    renderLive();
+  }, 1700);
+}
+function renderLive() {
+  $("turn").textContent = (human() ? "\u3042\u306A\u305F\u306E\u624B\u756A" : "\u76F8\u624B\u306E\u624B\u756A") + (record.position.checked ? "\u3000\u738B\u624B" : "");
+  $("ply").textContent = index + "\u624B\u76EE";
+  if (!$("stage").dataset.verdict)
+    $("last").textContent = index ? record.current.displayText : "";
+  const s = game.scores[index];
+  $("liveEval").textContent = "\u5148\u624B\u306E\u8A55\u4FA1\u5024\u3000" + format(s);
+  const flag = game.marks.includes(index);
+  $("mark").textContent = flag ? "\u8981\u691C\u8A0E\u306B\u8A18\u9332\u6E08\u307F" : "\u8981\u691C\u8A0E";
+  $("mark").setAttribute("aria-pressed", flag);
 }
 function render() {
   drawBoard();
-  if (screen === "setup") return;
-  $("meta").textContent = description(game);
-  $("turn").textContent = screen === "live" ? (human() ? "\u3042\u306A\u305F\u306E\u624B\u756A" : "CPU \u601D\u8003\u4E2D") + (record.position.checked ? " \u30FB \u738B\u624B" : "") : game.result + " \u30FB " + game.reason;
-  $("ply").textContent = index + "\u624B\u76EE";
-  if (screen === "review") {
-    $("begin").disabled = $("prev").disabled = !index;
-    $("end").disabled = $("next").disabled = index === game.moves.length;
-    $("pins").replaceChildren(
-      ...game.marks.map((i) => button("\u2691 " + i + "\u624B\u76EE", "pin", () => seek(i)))
-    );
-  }
-  renderInfo();
+  if (screen === "live") renderLive();
+  if (screen === "review") renderInfo();
 }
-function renderInfo() {
-  const item = scoreAt(index);
-  $("score").textContent = format(item);
-  $("advantage").style.width = (item ? item.unit === "cp" ? 50 + 50 * Math.tanh(item.score / 1e3) : item.score > 0 ? 100 : 0 : 50) + "%";
-  const marked = game.marks.includes(index);
-  $("mark").classList.toggle("on", marked);
-  $("mark").textContent = marked ? "\u2691 \u8981\u691C\u8A0E\u30FB\u8A18\u9332\u6E08\u307F" : "\u2691 \u8981\u691C\u8A0E";
-  const judgement = grade(index);
-  $("comment").textContent = (screen === "review" || game.effects) && judgement ? judgement : "";
-  $("comment").className = ["\u60AA\u624B", "\u7591\u554F\u624B"].includes(judgement) ? "bad" : "";
-  $("pending").textContent = game.scores[index] ? "" : failed.has(index) ? "\u672A\u53D6\u5F97" : item ? "\u66AB\u5B9A\u8A55\u4FA1" : "\u89E3\u6790\u4E2D";
-  const list2 = $("moves");
-  if (list2.dataset.id !== game.id || list2.childElementCount !== game.moves.length + 1 || list2.dataset.mode !== screen) {
-    const p = new Position();
-    const rows = [
-      "\u958B\u59CB\u5C40\u9762",
-      ...game.moves.map((usi) => {
-        const m = p.createMoveByUSI(usi);
-        const title = formatMove(p, m, { compatible: true });
-        p.doMove(m);
-        return title;
-      })
-    ];
-    list2.replaceChildren(
-      ...rows.map((title, i) => {
-        const el = button("", "item", () => seek(i));
-        el.disabled = screen !== "review";
-        el.append(node("small", i), node("b", title), node("span"));
-        return el;
-      })
-    );
-    list2.dataset.id = game.id;
-    list2.dataset.mode = screen;
-  }
-  for (let i = 0; i < list2.children.length; i++) {
-    const row = list2.children[i];
-    row.classList.toggle("on", i === index);
-    row.lastChild.textContent = (game.marks.includes(i) ? "\u2691 " : "") + format(scoreAt(i));
-  }
-  const active = list2.children[index];
-  if (list2.dataset.active !== game.id + index + screen) {
-    list2.scrollTop = active.offsetTop - list2.clientHeight / 2;
-    list2.dataset.active = game.id + index + screen;
-  }
-}
-function openReview(g, ply) {
-  game = g;
-  game.drafts ??= {};
-  provisional = {};
-  failed.clear();
-  index = ply;
-  record = buildRecord(g, ply);
+function openReview(data, ply) {
+  game = data;
   change("review");
+  $("result").textContent = game.result;
+  $("oppText").textContent = about(game);
+  dress($("still"), game.rival, game.level);
+  const p = new Position();
+  const titles = [
+    "\u958B\u59CB\u5C40\u9762",
+    ...game.moves.map((usi) => {
+      const move = p.createMoveByUSI(usi);
+      const name = formatMove(p, move, { compatible: true });
+      p.doMove(move);
+      return name;
+    })
+  ];
+  $("moves").replaceChildren(
+    ...titles.map((name, i) => {
+      const b = button(
+        (game.marks.includes(i) ? "\u2691 " : "") + (i ? i + " " : "") + name,
+        "move",
+        () => seek(i)
+      );
+      b.dataset.ply = i;
+      return b;
+    })
+  );
+  analyst = new Analyst(game, update, { count: pvCount });
   seek(ply);
 }
-function seek(ply) {
-  if (screen !== "review") return;
-  review.stop();
-  index = ply;
-  if (searching === ply) stopAnalysis();
-  queueAnalysis();
-  record = buildRecord(game, ply);
-  render();
-  const lines2 = $("lines");
-  lines2.textContent = "\u89E3\u6790\u4E2D\u2026";
-  if (game.scores[ply]?.unit === "end") {
-    lines2.textContent = "\u7D42\u5C40";
-    return;
-  }
-  function show(rows, final = false) {
-    if (!rows.length) {
-      if (final) {
-        lines2.textContent = "\u5019\u88DC\u624B\u306A\u3057";
-        failed.add(ply);
-        renderInfo();
-      }
-      return;
-    }
-    const result = normalized(rows[0], ply);
-    if (!game.scores[ply]) provisional[ply] = result;
-    if (final) {
-      if (!game.scores[ply]) game.scores[ply] = result;
-      delete game.drafts[ply];
-      delete provisional[ply];
-      archive(game).catch(() => notice("\u89E3\u6790\u7D50\u679C\u3092\u4FDD\u5B58\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F\u3002"));
-    }
-    renderInfo();
-    lines2.replaceChildren(
-      ...rows.map((row) => {
-        const p = record.position.clone();
-        const notation = [];
-        for (const code of row.pv.slice(0, 8)) {
-          const m = p.createMoveByUSI(code);
-          if (!m || !p.isValidMove(m)) break;
-          notation.push(formatMove(p, m, { compatible: true }));
-          p.doMove(m);
+var scrollTimer;
+$("moves").addEventListener(
+  "scroll",
+  () => {
+    clearTimeout(scrollTimer);
+    scrollTimer = setTimeout(() => {
+      if (screen !== "review" || !analyst) return;
+      const el = $("moves"), rect = el.getBoundingClientRect();
+      const center = rect.left + rect.width / 2;
+      let nearest = index, distance = Infinity;
+      for (const child of el.children) {
+        const r = child.getBoundingClientRect();
+        const delta = Math.abs(r.left + r.width / 2 - center);
+        if (delta < distance) {
+          distance = delta;
+          nearest = Number(child.dataset.ply);
         }
-        const line = node("p");
-        line.append(
-          node("b", format(normalized(row, ply)) + "\u3000"),
-          notation.join(" ")
-        );
-        return line;
-      })
-    );
+      }
+      if (nearest !== index) seek(nearest);
+    }, 140);
+  },
+  { passive: true }
+);
+function centerMove() {
+  const el = $("moves"), active = el.children[index];
+  if (!active) return;
+  el.scrollLeft += active.getBoundingClientRect().left + active.clientWidth / 2 - el.getBoundingClientRect().left - el.clientWidth / 2;
+}
+function seek(ply) {
+  if (screen !== "review" || ply < 0 || ply > game.moves.length) return;
+  if (analyst.ply != null) save();
+  variation = null;
+  index = ply;
+  record = buildRecord(game, ply);
+  route.set("ply", ply);
+  history.replaceState(null, "", "#" + route);
+  $("prev").disabled = !ply;
+  $("next").disabled = ply === game.moves.length;
+  $("moves").querySelector("[aria-current]")?.removeAttribute("aria-current");
+  $("moves").children[index].setAttribute("aria-current", "step");
+  analyst.focus(ply, true);
+  render();
+  centerMove();
+}
+function plot() {
+  const c = $("graph"), scale = window.devicePixelRatio || 1;
+  const w = c.clientWidth, h = c.clientHeight;
+  if (!w || !h) return;
+  c.width = w * scale;
+  c.height = h * scale;
+  const ctx = c.getContext("2d");
+  ctx.scale(scale, scale);
+  const x = (p) => 5 + (w - 10) * p / (game.moves.length || 1);
+  const y = (s2) => h / 2 - (h / 2 - 5) * Math.tanh(value(s2) / 1e3);
+  const stroke = (a, b, c2, d, color, width) => {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.moveTo(a, b);
+    ctx.lineTo(c2, d);
+    ctx.stroke();
+  };
+  stroke(0, h / 2, w, h / 2, "#a6b7ae", 1);
+  stroke(x(index), 0, x(index), h, "#a63c27", 1.3);
+  const s = game.scores;
+  for (let i = 0; i <= game.moves.length; i++) {
+    if (!s[i]) continue;
+    if (s[i - 1]) stroke(x(i - 1), y(s[i - 1]), x(i), y(s[i]), "#185746", 1.6);
+    ctx.fillStyle = "#185746";
+    ctx.fillRect(x(i) - 1.6, y(s[i]) - 1.6, 3.2, 3.2);
   }
-  review.run(
-    positionCommand(ply),
-    { ...analysis, count: 3 },
-    (r) => show(r, true),
-    (r) => show(r),
-    () => {
-      lines2.textContent = "\u89E3\u6790\u5931\u6557\u3002\u5C40\u9762\u3092\u9078\u3073\u76F4\u3057\u3066\u304F\u3060\u3055\u3044\u3002";
-    }
+  if (s[index]) {
+    ctx.fillStyle = "#a63c27";
+    ctx.fillRect(x(index) - 4, y(s[index]) - 4, 8, 8);
+  }
+}
+function renderInfo() {
+  const s = game.scores[index], busy = analyst.jobs.some((j) => j?.ply === index);
+  $("pending").textContent = busy ? "\u89E3\u6790\u4E2D" : s?.stable || s?.unit === "end" ? "\u5B8C\u4E86" : s ? "\u66AB\u5B9A" : "\u672A\u53D6\u5F97";
+  $("score").textContent = format(s);
+  $("comment").textContent = grade(game, index);
+  $("pins").hidden = !game.marks.length;
+  $("pins").textContent = game.marks.includes(index) ? "\u2691 \u8981\u691C\u8A0E" : "\u8981\u691C\u8A0E\u3078";
+  plot();
+  $("branch").hidden = !variation;
+  $("suggestions").hidden = !!variation;
+  if (variation) return;
+  const rows = s?.lines || (s?.pv ? [s] : []);
+  const key2 = JSON.stringify([game.id, index, rows.map((r) => r.pv[0])]);
+  if ($("lines").dataset.key === key2) return;
+  $("lines").dataset.key = key2;
+  $("lines").replaceChildren(
+    ...rows.flatMap((row, i) => {
+      const m = record.position.createMoveByUSI(row.pv[0]);
+      if (!m || !record.position.isValidMove(m)) return [];
+      return button(
+        formatMove(record.position, m, { compatible: true }),
+        "candidate",
+        () => {
+          const line = game.scores[index].lines?.[i] || game.scores[index];
+          variation = { moves: line.pv.slice(0, 8), step: 0 };
+          step(1);
+        }
+      );
+    })
   );
 }
-async function historyView() {
-  change("archive");
-  const current = ongoing() ? game : null;
-  const games = await list().catch(() => {
-    notice("\u5C65\u6B74\u306E\u8AAD\u307F\u8FBC\u307F\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002");
-    return [];
-  });
-  if (screen !== "archive") return;
-  $("total").textContent = games.length + "\u5C40";
-  const rows = games.map((g) => {
-    const el = button("", "game", () => openReview(g, g.moves.length));
-    el.append(node("b", g.result));
-    const info = node("span", description(g));
-    info.append(
-      node("br"),
+function step(delta) {
+  const next = variation.step + delta;
+  if (next < 0 || next > variation.moves.length) return;
+  const r = buildRecord(game, index);
+  for (const usi of variation.moves.slice(0, next)) {
+    const move = r.position.createMoveByUSI(usi);
+    if (!move || !r.append(move)) return;
+  }
+  variation.step = next;
+  record = r;
+  $("stepPrev").disabled = !next;
+  $("stepNext").disabled = next === variation.moves.length;
+  $("stepText").textContent = next ? "\u8AAD\u307F\u7B4B " + next + "\u624B\u76EE " + r.current.displayText : "\u8AAD\u307F\u7B4B\u306E\u958B\u59CB\u5C40\u9762";
+  render();
+}
+function renderArchive() {
+  const tab = route.get("tab") === "strategy", book = tab ? route.get("book") : null;
+  $("all").setAttribute("aria-pressed", !tab);
+  $("filter").setAttribute("aria-pressed", tab);
+  $("heading").textContent = book ? strategyName(book) : "\u89E3\u6790";
+  const filter = tab && !book;
+  const pageSize = Math.max(
+    2,
+    Math.min(9, Math.floor(($("archive").clientHeight - 168) / 65))
+  );
+  const items = filter ? [...new Set(currentGames.map((g) => g.book || "peta"))] : currentGames.filter((g) => !book || (g.book || "peta") === book);
+  const page = Math.max(
+    0,
+    Math.min(
+      Math.ceil(items.length / pageSize) - 1,
+      parseInt(route.get("p")) || 0
+    )
+  );
+  const goPage = (p) => navigate("archive", { ...filters(), p });
+  $("earlier").hidden = page === 0;
+  $("more").hidden = (page + 1) * pageSize >= items.length;
+  $("earlier").onclick = () => goPage(page - 1);
+  $("more").onclick = () => goPage(page + 1);
+  const buttons = items.slice(page * pageSize, (page + 1) * pageSize).map((item) => {
+    if (filter) {
+      const b2 = button(
+        strategyName(item),
+        "history",
+        () => navigate("archive", { tab: "strategy", book: item })
+      );
+      b2.append(node("span", "\u203A"));
+      return b2;
+    }
+    const g = item;
+    const b = button(
+      "",
+      "history",
+      () => navigate("review", { ...filters(), id: g.id, ply: g.length })
+    );
+    const date = new Date(g.finished).toLocaleDateString("ja-JP", {
+      month: "numeric",
+      day: "numeric"
+    });
+    const description = node("span");
+    description.append(
+      node("strong", about(g)),
       node(
         "small",
-        new Date(g.finished).toLocaleString("ja-JP") + " \u30FB " + g.moves.length + "\u624B \u30FB \u2691 " + g.marks.length
+        label(g.side) + (book ? "" : "\u3000" + strategyName(g.book))
       )
     );
-    if (current) el.disabled = true;
-    el.append(info, node("span", "\u203A"));
-    return el;
+    b.append(
+      node("span", date),
+      description,
+      node("span", g.length + "\u624B"),
+      node("strong", g.result),
+      node("span", "\u203A")
+    );
+    return b;
   });
-  if (current)
-    rows.unshift(
-      button(
-        "\u5BFE\u5C40\u306B\u623B\u308B\uFF08\u5BFE\u5C40\u7D42\u4E86\u5F8C\u306B\u5C65\u6B74\u3092\u518D\u751F\u3067\u304D\u307E\u3059\uFF09",
-        "item",
-        () => change("live")
-      )
-    );
-  if (!games.length)
-    rows.push(node("p", "\u7D42\u5C40\u3059\u308B\u3068\u3053\u3053\u306B\u68CB\u8B5C\u304C\u4FDD\u5B58\u3055\u308C\u307E\u3059\u3002"));
-  $("games").replaceChildren(...rows);
+  $("games").replaceChildren(...buttons);
+  if (!items.length)
+    $("games").append(node("div", "\u5BFE\u5C40\u5C65\u6B74\u306F\u3042\u308A\u307E\u305B\u3093", "empty"));
 }
-$("home").onclick = () => ongoing() ? change("live") : setup();
-$("history").onclick = historyView;
-$("start").onclick = () => {
-  flashed = -1;
-  notice();
-  start();
-};
+async function nextTask(i) {
+  if (!taskList.length) return change("emptyTasks");
+  const token = ++generation;
+  const data = taskList[i % taskList.length];
+  const g = await loadGame(data.id);
+  if (generation !== token) return;
+  game = g;
+  index = data.ply;
+  task = { i: i % taskList.length };
+  record = buildRecord(g, index);
+  solving = true;
+  selection = null;
+  options = [];
+  change("tasks");
+  drawBoard();
+  $("taskSide").textContent = label(g.side);
+  $("response").textContent = "";
+  $("solution").textContent = "\u7B54\u3048\u3092\u898B\u308B";
+  $("another").textContent = taskList.length === 1 ? "\u3082\u3046\u4E00\u5EA6" : "\u6B21\u306E\u554F\u984C";
+}
+function answer(move) {
+  if (!solving) return;
+  solving = false;
+  selection = null;
+  options = [];
+  const p = record.position;
+  const best = game.scores[index]?.pv?.[0];
+  const title = (usi) => usi ? formatMove(p, p.createMoveByUSI(usi), { compatible: true }) : "\u672A\u53D6\u5F97";
+  $("response").replaceChildren(
+    node("span", "\u5B9F\u6226 " + title(game.moves[index])),
+    node("strong", "\u63A8\u5968 " + title(best))
+  );
+  if (move) {
+    $("response").prepend(
+      node("span", best === move.usi ? "\u6B63\u89E3" : "\u3042\u306A\u305F " + title(move.usi))
+    );
+    record.append(move);
+  } else if (best) record.append(p.createMoveByUSI(best));
+  $("solution").textContent = "\u68CB\u8B5C\u3067\u78BA\u8A8D";
+  drawBoard();
+}
+$("solution").onclick = () => solving ? answer() : navigate("review", { id: game.id, ply: index });
+$("another").onclick = () => nextTask(task.i + 1);
+$("all").onclick = () => navigate("archive");
+$("filter").onclick = () => navigate("archive", { tab: "strategy" });
+$("backArchive").onclick = () => route.has("book") ? navigate("archive", { tab: "strategy" }) : navigate("title");
+$("toHistory").onclick = () => navigate("archive", filters());
+$("level").onchange = () => showRival(rival);
+$("rivalPrev").onclick = () => showRival(rival - 1);
+$("rivalNext").onclick = () => showRival(rival + 1);
+$("start").onclick = start;
 $("mark").onclick = mark;
+$("suspend").onclick = () => navigate("title");
 $("resign").onclick = () => {
   if (confirm("\u6295\u4E86\u3057\u3066\u68CB\u8B5C\u3092\u4FDD\u5B58\u3057\u307E\u3059\u304B\uFF1F"))
     finish(reverseColor(game.side), "\u6295\u4E86");
 };
-$("black").onclick = () => orient("black");
-$("white").onclick = () => orient("white");
-$("again").onclick = setup;
-$("begin").onclick = () => seek(0);
-$("end").onclick = () => seek(game.moves.length);
 $("prev").onclick = () => seek(index - 1);
 $("next").onclick = () => seek(index + 1);
+$("return").onclick = () => seek(index);
+$("stepPrev").onclick = () => step(-1);
+$("stepNext").onclick = () => step(1);
+$("pins").onclick = () => seek(game.marks.find((i) => i > index) ?? game.marks[0]);
+$("graph").onclick = (event) => seek(
+  Math.max(
+    0,
+    Math.min(
+      game.moves.length,
+      Math.round(
+        (event.offsetX - 5) / ($("graph").clientWidth - 10) * game.moves.length
+      )
+    )
+  )
+);
+$("black").onclick = () => orient("black");
+$("white").onclick = () => orient("white");
 levels.forEach((text, i) => $("level").add(new Option(text, String(i))));
 $("level").value = "3";
-for (const [id, text] of [
-  ["peta", "\u304A\u307E\u304B\u305B\uFF08\u65B0\u30DA\u30BF\u30B7\u30E7\u30C3\u30AF\uFF09"],
-  ["random", "\u30E9\u30F3\u30C0\u30E0\uFF08\u5BFE\u5C40\u3054\u3068\uFF09"],
-  ...Object.entries(strategies),
-  ["none", "\u5B9A\u8DE1\u306A\u3057"]
-])
-  $("book").add(new Option(text, id));
-orient(side);
-var previous = restore();
-if (previous?.result) {
-  game = previous;
-  storeFinal();
-  openReview(game, game.moves.length);
-} else if (previous) resume(previous);
-else setup();
+for (const el of document.querySelectorAll("[data-go]"))
+  el.onclick = () => navigate(el.dataset.go);
+window.addEventListener("hashchange", routePage);
+window.addEventListener("resize", () => {
+  if (screen === "review") {
+    plot();
+    centerMove();
+  }
+  if (screen === "archive") renderArchive();
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    save();
+    analyst?.pause();
+    remaining?.pause();
+  } else if (analyst) {
+    analyst.focus(index, screen === "review");
+    render();
+  } else remaining?.focus(-1, false);
+});
+window.addEventListener("pagehide", () => save());
+async function init() {
+  const saved = restore();
+  if (saved?.result) await archive(saved);
+  if (saved && !saved.result && !location.hash) navigate("live", {}, true);
+  else routePage();
+}
+init().catch(() => {
+  change("title");
+  notice("\u5C65\u6B74\u3092\u78BA\u8A8D\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F");
+});
 $("download").disabled = true;
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("./sw.js").then(() => navigator.serviceWorker.ready).then(async () => {

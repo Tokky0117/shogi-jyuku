@@ -6,7 +6,7 @@
       name="viewport"
       content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
-    <meta name="theme-color" content="#f6f5ef" />
+    <meta name="theme-color" content="#fbf9f3" />
     <title>将棋塾</title>
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="icon" href="icon.svg" />
@@ -15,105 +15,170 @@
     <script type="module" src="main.js"></script>
   </head>
   <body>
-    <header>
-      <div class="top">
-        <h1><img src="icon.svg" alt="" />将棋塾</h1>
+    <main id="app">
+      <section id="title" class="panel" hidden>
+        <img src="icon.svg" alt="" />
+        <h1>将棋塾</h1>
         <nav>
-          <button id="home">対局</button><button id="history">対戦履歴</button>
+          <button data-go="setup" class="primary">対局</button
+          ><button data-go="archive">解析</button
+          ><button data-go="tasks">宿題</button>
         </nav>
-      </div>
-    </header>
-    <main>
-      <section id="table">
-        <div id="upper" class="player"></div>
-        <div class="frame">
-          <div id="files"></div>
-          <div id="board"></div>
-          <div id="ranks"></div>
-        </div>
-        <div id="lower" class="player"></div>
-        <div id="flash" role="status"></div>
       </section>
-      <aside id="setup">
-        <h2>対局設定</h2>
-        <label>手番</label>
-        <div class="switch">
-          <button id="black">▲ 先手</button><button id="white">△ 後手</button>
-        </div>
-        <label for="level">CPUの強さ <small>アマ・目安</small></label
-        ><select id="level"></select>
-        <label for="book">CPUの戦法</label>
-        <select id="book"></select>
-        <p class="footnote">
-          戦法の手順を外れると、新ペタショック定跡、通常探索の順に切り替わります。
-        </p>
-        <label class="check"
-          ><input id="effects" type="checkbox" checked />好手・悪手の演出</label
-        >
-        <button class="primary" id="start">対局開始</button>
-        <div class="footnote">
-          やねうら王 × つようら王11mini<br />評価は手加減なし・探索は最長10秒
-        </div>
-        <details>
-          <summary>オフライン設定・ライセンス</summary>
-          <p id="offline">初回はオンラインでご利用ください。</p>
-          <button id="download">新ペタショックを保存（約161 MB）</button>
-        </details>
-        <p class="footnote">
-          <a href="credits.html">ライセンス・対応ソース・定跡の出典</a>
-        </p>
-      </aside>
-      <aside id="play" hidden>
-        <div class="row">
-          <h2 id="turn"></h2>
-          <span id="ply"></span>
-        </div>
-        <p id="meta"></p>
-        <div id="tools" class="row">
-          <button id="mark"><span aria-hidden="true">⚑</span> 要検討</button>
-          <button id="resign">投了</button>
-        </div>
-        <div id="evaluation">
-          <div class="row">
-            <small>評価値 ・ 先手視点</small><b id="score"></b>
+      <section id="setup" class="panel" hidden>
+        <header>
+          <button data-go="title">‹ 戻る</button>
+          <h2>対局設定</h2>
+          <button data-go="settings">設定</button>
+        </header>
+        <div id="config">
+          <div class="picker">
+            <button id="rivalPrev" aria-label="前の相手">‹</button>
+            <div id="profile"></div>
+            <button id="rivalNext" aria-label="次の相手">›</button>
           </div>
-          <div class="bar"><div id="advantage"></div></div>
-          <div class="row"><small>▲ 先手</small><small>△ 後手</small></div>
-          <div id="comment"></div>
-        </div>
-        <div id="review">
-          <div class="row controls">
-            <button id="begin" aria-label="初期局面">|‹</button
-            ><button id="prev" aria-label="前の手">‹</button
-            ><button id="next" aria-label="次の手">›</button
-            ><button id="end" aria-label="終局">›|</button>
+          <div class="identity">
+            <h3 id="rivalName"></h3>
+            <span id="style"></span>
           </div>
-          <div id="pins"></div>
-          <h3>候補手と読み筋</h3>
-          <div id="lines"></div>
+          <div id="roster" aria-label="対戦相手"></div>
+          <div class="field">
+            <span>手番</span>
+            <div class="switch">
+              <button id="black">先手</button><button id="white">後手</button>
+            </div>
+          </div>
+          <div class="field">
+            <label for="level">強さ</label
+            ><select id="level"></select>
+          </div>
+          <label class="field" for="effects"
+            >好手・悪手の演出<input type="checkbox" id="effects" checked
+          /></label>
         </div>
-        <div class="row">
-          <h3>棋譜</h3>
-          <small id="pending"></small>
+        <div id="resumeInfo" hidden></div>
+        <button id="start" class="primary">対局開始</button>
+      </section>
+      <section id="settings" class="panel" hidden>
+        <header>
+          <button data-go="setup">‹ 戻る</button>
+          <h2>設定</h2>
+          <span></span>
+        </header>
+        <div class="preferences">
+          <div id="offline" role="status"></div>
+          <button id="download" disabled>
+            新ペタショックを保存（約161 MB）
+          </button>
+          <a href="credits.html">ライセンスと出典　›</a>
         </div>
-        <div id="moves"></div>
-        <button id="again" class="primary">新しい対局</button>
-      </aside>
-      <section id="archive" hidden>
-        <div class="row">
-          <h2>対戦履歴</h2>
-          <small id="total"></small>
-        </div>
+      </section>
+      <section id="archive" class="panel" hidden>
+        <header>
+          <button id="backArchive">‹ 戻る</button>
+          <h2 id="heading">解析</h2>
+          <span></span>
+        </header>
+        <nav class="tabs">
+          <button id="all">すべて</button><button id="filter">戦法別</button>
+        </nav>
         <div id="games"></div>
+        <nav class="pager">
+          <button id="earlier">前へ</button
+          ><button id="more">もっと見る</button>
+        </nav>
       </section>
-      <p id="notice" role="alert" hidden></p>
+      <section id="table" hidden>
+        <div id="stage">
+          <div id="backdrop"></div>
+          <button id="suspend">中断</button><span id="ply"></span>
+          <div id="opponent">
+            <strong id="name"></strong><span id="opening"></span>
+          </div>
+          <span id="last"></span>
+        </div>
+        <header id="reviewTop">
+          <button id="toHistory">‹ 履歴</button><span id="result"></span>
+          <div id="opIcon">
+            <div id="still"></div>
+            <span id="oppText"></span>
+          </div>
+        </header>
+        <header id="taskTop">
+          <button data-go="title">‹ 戻る</button>
+          <h2>次の一手</h2>
+          <span id="taskSide"></span>
+        </header>
+        <div id="arena">
+          <div id="upper" class="player"></div>
+          <div class="frame">
+            <div id="files"></div>
+            <div id="board"></div>
+            <div id="ranks"></div>
+          </div>
+          <div id="lower" class="player"></div>
+        </div>
+        <div id="controls">
+          <div id="livePanel">
+            <div class="row">
+              <strong id="turn"></strong><span id="liveEval"></span>
+            </div>
+            <div class="row">
+              <button class="primary" id="mark">要検討</button
+              ><button id="resign">投了</button>
+            </div>
+          </div>
+          <div id="reviewPanel">
+            <div class="rail">
+              <button id="prev" aria-label="前の手">‹</button>
+              <div id="moves"></div>
+              <button id="next" aria-label="次の手">›</button>
+            </div>
+            <div class="row measure">
+              <span>先手の評価値 <strong id="score"></strong></span
+              ><button id="pins">要検討</button
+              ><span id="pending" role="status"></span>
+            </div>
+            <canvas id="graph" aria-label="全局の評価値グラフ"></canvas>
+            <div id="suggestions">
+              <div class="row">
+                <span>候補手</span><span id="comment"></span>
+              </div>
+              <div id="lines"></div>
+            </div>
+            <div id="branch" hidden>
+              <div class="row">
+                <span id="stepText"></span
+                ><button id="return">本譜に戻る</button>
+              </div>
+              <div class="row">
+                <button id="stepPrev">前の手</button
+                ><button id="stepNext" class="primary">次の手</button>
+              </div>
+            </div>
+          </div>
+          <div id="taskPanel">
+            <div id="response" class="row"></div>
+            <div class="row">
+              <button id="solution">答えを見る</button
+              ><button id="another" class="primary">次の問題</button>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section class="panel" hidden id="emptyTasks">
+        <header>
+          <button data-go="title">‹ 戻る</button>
+          <h2>宿題</h2>
+          <span></span>
+        </header>
+        <div class="empty">出題できる悪手はありません</div>
+      </section>
+      <div id="notice" hidden role="status"></div>
     </main>
     <dialog id="promote">
-      <h2>駒を成りますか？</h2>
-      <div class="row">
-        <button id="plain">不成</button
-        ><button id="promoted" class="primary">成る</button>
-      </div>
+      <button id="promoted" class="primary">成る</button
+      ><button id="plain">成らない</button>
     </dialog>
   </body>
 </html>
