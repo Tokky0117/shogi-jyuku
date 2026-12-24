@@ -9,6 +9,7 @@ export const strategies = {
   third: "三間飛車",
   central: "中飛車",
   opposite: "向かい飛車",
+  surprise: "鬼殺し",
 };
 
 // Joint lines include the opponent's replies. Match by position, not move number.
@@ -68,6 +69,20 @@ for (const [id, rook] of Object.entries({
     );
   }
 }
+const traps = [
+  "7g7f 3c3d 8i7g 8c8d 7g6e 8d8e 7f7e 8e8f 7e7d",
+  "7g7f 8c8d 8i7g 3c3d 7g6e 8d8e 7f7e",
+  "7g7f 8c8d 8i7g 8d8e 7g6e",
+];
+lines.surprise = [...traps];
+for (const start of ["7g7f", "2g2f"]) {
+  const reply = start === "7g7f" ? "2g2f" : "7g7f";
+  for (const third of ["2f2e", "6i7h", "4i5h"])
+    lines.surprise.push(
+      [start, "3c3d", reply, "2a3c", third, "3c4e"].join(" "),
+    );
+}
+
 const tables = new Map();
 export function strategyMove(id, sfen) {
   if (!lines[id]) return;

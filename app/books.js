@@ -1,15 +1,7 @@
 export const books = {
   peta: "新ペタショック",
 };
-const square = (n) => String(Math.floor(n / 9) + 1) + "abcdefghi"[n % 9];
-function decode(n) {
-  const from = Math.floor((n % 8192) / 81);
-  return (
-    (from < 81 ? square(from) : "PLNSGBR"[from - 81] + "*") +
-    square((n % 8192) % 81) +
-    (n >= 8192 ? "+" : "")
-  );
-}
+import { decodeMove as decode } from "./codec.js";
 export async function lookup(position, id) {
   if (id === "none") return [];
   const sfen = position.sfen.split(" ").slice(0, 3).join(" ");

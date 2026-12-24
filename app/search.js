@@ -16,6 +16,7 @@ export class Search {
       done(results.filter(Boolean), move || results[0].pv[0]);
     };
     worker.onerror = () => {
+      if (worker !== this.worker) return;
       this.stop();
       fail();
     };
@@ -45,6 +46,7 @@ export class Search {
       const [, depth, rank, unit, raw, line] = match;
       const score = Number(raw) || (raw === "-" ? -1 : raw === "+" ? 1 : 0);
       const item = {
+        bound: data.includes("bound"),
         depth: +depth,
         unit,
         score,
@@ -56,7 +58,6 @@ export class Search {
     };
   }
 }
-export const analysis = { count: 1, go: "movetime 9900" };
 export const levels = [
   "3級",
   "2級",
