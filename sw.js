@@ -1,8 +1,10 @@
-const version = "jyuku-f9a923f861fb9391";
+const version = "jyuku-07b40df39205fcd2";
 const books = "jyuku-books-v2";
 const core = [
   "./",
   "index.html",
+  "gallery.html",
+  "gallery.js",
   "style.css",
   "main.js",
   "icon.svg",
