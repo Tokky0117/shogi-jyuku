@@ -78,3 +78,9 @@ npm start
 ソースは main、配信用のビルド成果物は gh-pages のルートで管理します。GitHub Pages の公開元は gh-pages / (root) です。更新時はビルド後の dist の中身を .nojekyll とともに反映します。初回に取得する本体・画像・エンジンは約10.6 MB、同梱定跡の全件保存は別途約161 MBです。
 
 詳細は [要件定義](REQUIREMENTS.md) を参照してください。
+
+### 3Dモーション試作
+
+[キャラクター再生ページ（VRM）](https://tokky0117.github.io/shogi-jyuku/gallery.html?who=vrm) に一人分を追加。対局には未適用。初回のみ公式VRMモデル約10.8 MBを取得し、検証後に端末へキャッシュする。モーションはCMUのBVH変換版を抜粋・変換して同梱する。[素材・ライセンス](app/vrm/credits.html)。
+
+モーションを再生成する場合は [CMU BVH版](https://github.com/una-dinosauria/cmu-mocap) のライセンス画面に記載の5ファイルを `downloads/vrm/` に配置し、`node scripts/prepare-vrm-motions.mjs` を実行する。

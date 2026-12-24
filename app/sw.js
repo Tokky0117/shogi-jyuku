@@ -5,6 +5,12 @@ const core = [
   "index.html",
   "gallery.html",
   "gallery.js",
+  "vrm-demo.js",
+  "vrm/motions.json",
+  "vrm/credits.html",
+  "vrm/three-license.txt",
+  "vrm/three-vrm-license.txt",
+  "vrm/cmu-license.txt",
   "style.css",
   "main.js",
   "icon.svg",
@@ -50,6 +56,7 @@ self.addEventListener("activate", (event) =>
           key.startsWith("jyuku-") &&
           key !== version &&
           key !== books &&
+          key !== "jyuku-vrm-model-v1" &&
           key !== "jyuku-imports-v1"
         )
           await caches.delete(key);
