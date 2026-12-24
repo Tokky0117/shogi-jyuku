@@ -51,17 +51,17 @@ function arm(c, m, level) {
   if (m.fist < 0.01) return;
   c.save();
   const x = 55 + 19 * m.grimace,
-    y = 326 - m.fist * (165 - 46 * m.grimace);
+    y = 342 - m.fist * (181 - 46 * m.grimace) + m.wrist;
   c.translate(x, y);
-  c.rotate((-13 + 23 * m.grimace + 9 * (1 - m.fist)) * rad);
+  c.rotate((-13 + m.wrist * 0.25 + 23 * m.grimace + 9 * (1 - m.fist)) * rad);
   const ink = "#733c36",
     skin = "#ffdfc7";
   shape(c, "M-15 12L-18 70H31L15 8Z", skin, ink, 1.6);
   shape(c, "M-16 11L-17 32 15 37 16 9Z", "#e9ac90");
-  shape(c, "M-23 33Q4 39 26 30L45 165H-47Z", "#fff3db", "#402835", 1.8);
+  shape(c, "M-23 33Q4 39 26 30L45 205H-47Z", "#fff3db", "#402835", 1.8);
   shape(
     c,
-    "M-31 40Q0 54 34 36L61 166H-66L-45 98Z",
+    "M-31 40Q0 54 34 36L69 228H-77L-45 98Z",
     fabrics[level],
     "#262334",
     2,
@@ -236,21 +236,33 @@ export async function model(id, rank) {
     c.translate(156, 312);
     c.scale(0.948, 0.948);
     c.translate(-156, -312);
-    c.translate(x + m.x, 312);
+    // Keep the waist anchored. Roll the shoulders and cover the bottom
+    // corners with the continuation of the sleeve fabric.
+    c.translate(x + m.x * 0.4, 312);
+    c.rotate(m.roll * rad);
+    c.transform(1, 0, (-m.x * 0.6) / 150, 1, 0, 0);
     c.scale(1 + m.lean * 0.5, 1 - m.shoulder / 145);
     c.translate(-x, -312);
     c.drawImage(layer, 0, 0);
+    c.drawImage(layer, 0, 308, 312, 4, 0, 311, 312, 22);
     // Neck and shaded underside of the jaw span the two moving parts.
     c.fillStyle = skin;
     c.beginPath();
     c.ellipse(x, 168, id === 1 ? 33 : 21, 23, 0, 0, Math.PI * 2);
     c.fill();
     c.save();
-    c.translate(0, m.y * 0.77 - m.shoulder * 1.5 + (id === 1 ? 4 : 3));
+    // Distribute the dip between the neck joint and the head. Allow
+    // enough space above the hair when the shoulders lift.
+    const neck = Math.min(9, Math.max(-4, m.y * 0.55));
+    c.translate(0, neck + (id === 1 ? 6 : 4));
+    const pitch = 1 - Math.max(0, m.y) * 0.003;
+    c.translate(x, 178);
+    c.scale(1, pitch);
+    c.translate(-x, -178);
     rotate(c, x, 178, m.angle);
 
     c.translate(x, 168);
-    c.scale(1 + m.lean, 1 + m.lean);
+    c.scale(1 + m.lean, Math.min(1 + m.lean, 1.025 + m.shoulder / 160));
     c.translate(-x, -168);
     c.save();
     if (id === 1) {

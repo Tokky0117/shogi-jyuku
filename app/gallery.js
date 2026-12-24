@@ -1,7 +1,7 @@
 import { rivals, dress } from "./rivals.js";
 import { levels } from "./search.js";
 import { model } from "./puppet.js";
-import { Motion, states, ease } from "./motion.js";
+import { Motion, states, ease, gestureMs } from "./motion.js";
 
 const $ = (id) => document.getElementById(id);
 const stage = $("stage"),
@@ -57,11 +57,12 @@ function tick(now) {
 }
 function paint(dt) {
   const name = action.value;
-  const phase = time % 3400,
-    n = Math.floor(time / 3400);
+  const period = draw ? gestureMs + 900 : 3400;
+  const phase = time % period,
+    n = Math.floor(time / period);
   const reaction = name === "good" || name === "bad";
   const end = name === "win" || name === "lose";
-  const blink = Math.max(0, 1 - Math.abs(phase - 2600) / 90);
+  const blink = Math.max(0, 1 - Math.abs(phase - (draw ? 3270 : 2600)) / 90);
   if (draw) {
     if (cycle !== n) {
       cycle = n;
@@ -69,6 +70,7 @@ function paint(dt) {
       if (reaction || end) controller.react(name, time - phase);
       else controller.base = controller.candidate = name;
     }
+    if (end && phase >= gestureMs) controller.event = null;
     const next = controller.sample(time);
     currentPose ??= next;
     const mix = 1 - Math.exp(-dt / (name === "good" ? 70 : 125));
@@ -76,7 +78,7 @@ function paint(dt) {
       currentPose[key] += (next[key] - currentPose[key]) * mix;
     draw(canvas, currentPose, blink);
     const zoom = end
-      ? 1 + 0.14 * ease(phase / 650) * (1 - ease((phase - 2650) / 750))
+      ? 1 + 0.14 * ease(phase / 650) * (1 - ease((phase - gestureMs) / 780))
       : 1;
     canvas.style.transform = "scale(" + zoom + ")";
     canvas.style.transformOrigin = "center 30%";

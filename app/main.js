@@ -15,6 +15,7 @@ const strategyName = (id) =>
 import { Search, levels, opponent, choose } from "./search.js";
 import { restore, snapshot, archive, list, loadGame } from "./storage.js";
 import { Analyst, grade, value } from "./analysis.js";
+import { gestureMs } from "./motion.js";
 import { animate, reduceMotion } from "./actor.js";
 import { rivals, opening, dress } from "./rivals.js";
 const $ = (id) => document.getElementById(id);
@@ -581,11 +582,14 @@ function reactToMove() {
   stage.dataset.verdict = verdict;
   $("last").textContent = verdict;
   clearTimeout(flashTimer);
-  flashTimer = setTimeout(() => {
-    stage.classList.remove("smile", "surprise");
-    delete stage.dataset.verdict;
-    renderLive();
-  }, 1700);
+  flashTimer = setTimeout(
+    () => {
+      stage.classList.remove("smile", "surprise");
+      delete stage.dataset.verdict;
+      renderLive();
+    },
+    actor && mood ? gestureMs : 1700,
+  );
 }
 function renderLive() {
   $("turn").textContent =

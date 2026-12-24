@@ -38,11 +38,30 @@ test("CPU state resists jitter, reacts, then resumes the latest position", () =>
   m.score(-590, 1900);
   assert.ok(m.sample(2500).tears > 0);
   assert.equal(m.base, "behind");
-  m.sample(3410);
+  m.sample(4699);
+  assert.equal(m.event, "good");
+  m.sample(4700);
   assert.equal(m.event, null);
-  m.react("bad", 3500);
-  m.react("win", 3600);
-  m.react("good", 3700);
-  assert.equal(m.sample(4300).fist, 1);
+  m.react("bad", 4800);
+  m.react("win", 4900);
+  m.react("good", 5000);
+  assert.equal(m.sample(5600).fist, 1);
   assert.equal(m.event, "win");
+});
+test("three-second reactions settle back into the current stance for all profiles", () => {
+  for (const id of [0, 1, 2])
+    for (const event of ["good", "bad"]) {
+      const m = new Motion(id);
+      m.react(event, 0);
+      const samples = [];
+      for (let ms = 0; ms < 3000; ms += 40) {
+        const p = m.sample(ms);
+        assert.ok(Object.values(p).every(Number.isFinite));
+        samples.push(p.y);
+      }
+      assert.ok(Math.max(...samples) - Math.min(...samples) > 7);
+      assert.equal(m.event, event);
+      assert.deepEqual(m.sample(3000), pose(types[id], "even", 3, 0));
+      assert.equal(m.event, null);
+    }
 });
