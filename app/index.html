@@ -42,31 +42,11 @@
         </div>
         <label for="level">CPUの強さ <small>アマ・目安</small></label
         ><select id="level"></select>
-        <label for="book">定跡</label
-        ><select id="book"></select>
-        <details class="import">
-          <summary>追加定跡を読み込む</summary>
-          <label for="extra">登録先</label>
-          <select id="extra"></select>
-          <p>
-            <a id="upstream" target="_blank" rel="noopener"
-              >公式ZIPをダウンロード ↗</a
-            >
-          </p>
-          <p>
-            選んだ定跡の公式ZIPまたは展開した .db
-            を指定します。ファイルはこの端末に保存されます。
-          </p>
-          <p>
-            <input
-              id="db"
-              type="file"
-              accept=".db,.zip,application/zip"
-              aria-label="定跡ファイル"
-            />
-          </p>
-          <p id="importStatus" role="status"></p>
-        </details>
+        <label for="book">CPUの戦法</label>
+        <select id="book"></select>
+        <p class="footnote">
+          戦法の手順を外れると、新ペタショック定跡、通常探索の順に切り替わります。
+        </p>
         <label class="check"
           ><input id="effects" type="checkbox" checked />好手・悪手の演出</label
         >

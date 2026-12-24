@@ -17,7 +17,7 @@ const core = [
   "credits.html",
   "model.txt",
   "peta.txt",
-  "fflate.txt",
+
   "gpl.txt",
   "tsshogi.txt",
 ];
@@ -28,12 +28,7 @@ self.addEventListener("activate", (event) =>
   event.waitUntil(
     (async () => {
       for (const key of await caches.keys())
-        if (
-          key.startsWith("jyuku-") &&
-          key !== version &&
-          key !== books &&
-          key !== "jyuku-imports-v1"
-        )
+        if (key.startsWith("jyuku-") && key !== version && key !== books && key !== "jyuku-imports-v1")
           await caches.delete(key);
       await clients.claim();
     })(),

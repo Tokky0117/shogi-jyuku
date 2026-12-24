@@ -8,15 +8,10 @@ import {
   reverseColor,
   judgeJishogiDeclaration,
 } from "tsshogi";
-import {
-  books,
-  lookup,
-  cacheBooks,
-  extras,
-  downloads,
-  imported,
-  importFile,
-} from "./books";
+import { lookup, cacheBooks } from "./books";
+import { strategies, strategyMove } from "./strategies";
+const strategyName = (id) =>
+  strategies[id] || (id === "none" ? "定跡なし" : "おまかせ");
 import { Search, analysis, levels, opponent, choose } from "./search";
 import { restore, snapshot, archive, list } from "./storage";
 
@@ -53,11 +48,7 @@ let provisional = {},
 const ongoing = () => game && !game.result;
 const human = () => ongoing() && record.position.color === game.side;
 const description = (g) =>
-  label(g.side) +
-  " ・ アマ" +
-  levels[g.level] +
-  " ・ " +
-  (books[g.book] || extras[g.book] || "定跡なし");
+  label(g.side) + " ・ アマ" + levels[g.level] + " ・ " + strategyName(g.book);
 function notice(message = "") {
   $("notice").hidden = !message;
   $("notice").textContent = message;
@@ -134,7 +125,7 @@ function orient(c) {
 function start() {
   if (ongoing() || saving) return;
   const choice = $("book").value;
-  const ids = [...Object.keys(books), ...extraIds];
+  const ids = Object.keys(strategies);
   const book =
     choice === "random" ? ids[Math.floor(Math.random() * ids.length)] : choice;
   resume({
@@ -297,26 +288,28 @@ async function cpuTurn() {
       "CPUの思考に失敗しました。再読み込みするとこの局面から再開できます。",
     );
   }
-  try {
-    const moves = await Promise.race([
-      lookup(p, game.book),
-      new Promise((_, reject) => setTimeout(reject, 1500)),
-    ]);
-    if (epoch !== token) return;
-    if (moves.length) {
-      setTimeout(
-        () => respond(moves[0]),
-        Math.max(0, 520 - (performance.now() - since)),
-      );
-      return;
+  const priority = strategyMove(game.book, p.sfen);
+  let base;
+  if (game.book !== "none" && !priority) {
+    try {
+      const moves = await Promise.race([
+        lookup(p, "peta"),
+        new Promise((_, reject) => setTimeout(reject, 1500)),
+      ]);
+      base = moves[0];
+    } catch {
+      if (epoch === token) notice("定跡を取得できないため通常探索を使います。");
     }
-  } catch {
-    if (epoch !== token) return;
-    notice("定跡を読み込めなかったため、この局面は通常探索で指します。");
+  }
+  if (epoch !== token) return;
+  const settings = opponent(game.level);
+  if (priority || base) {
+    settings.book = { sfen: p.getSFEN(index + 1), priority, base };
+    settings.count = 1;
   }
   cpu.run(
     positionCommand(index),
-    opponent(game.level),
+    settings,
     (rows, best) => {
       const move = choose(rows, best, game.level);
       setTimeout(
@@ -696,56 +689,12 @@ $("next").onclick = () => seek(index + 1);
 levels.forEach((text, i) => $("level").add(new Option(text, String(i))));
 $("level").value = "3";
 for (const [id, text] of [
+  ["peta", "おまかせ（新ペタショック）"],
   ["random", "ランダム（対局ごと）"],
-  ...Object.entries(books),
+  ...Object.entries(strategies),
   ["none", "定跡なし"],
 ])
   $("book").add(new Option(text, id));
-for (const [id, name] of Object.entries(extras))
-  $("extra").add(new Option(name, id));
-function setSource() {
-  const file = downloads[$("extra").value];
-  $("upstream").hidden = !file;
-  if (file)
-    $("upstream").href =
-      "https://github.com/yaneurao/YaneuraOu/releases/download/" + file.path;
-  $("importStatus").textContent = "";
-}
-$("extra").onchange = setSource;
-setSource();
-const extraIds = new Set();
-function addExtra(id) {
-  if (extraIds.has(id)) return;
-  extraIds.add(id);
-  $("book").add(new Option(extras[id], id));
-}
-imported()
-  .then((ids) => ids.forEach(addExtra))
-  .catch(() => {
-    $("importStatus").textContent = "追加定跡を読み込めません。";
-  });
-$("db").onchange = async () => {
-  const file = $("db").files[0];
-  if (!file) return;
-  const id = $("extra").value;
-  $("start").disabled = true;
-  $("db").disabled = true;
-  $("extra").disabled = true;
-  $("importStatus").textContent = "端末内で読み込み中…";
-  try {
-    await importFile(id, file);
-    addExtra(id);
-    $("book").value = id;
-    $("importStatus").textContent = extras[id] + "を登録しました。";
-  } catch (error) {
-    $("importStatus").textContent = error.message;
-  } finally {
-    $("start").disabled = false;
-    $("extra").disabled = false;
-    $("db").disabled = false;
-    $("db").value = "";
-  }
-};
 orient(side);
 const previous = restore();
 if (previous?.result) {

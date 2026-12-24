@@ -578,16 +578,3 @@ dialog .primary {
     border-top: 1px solid var(--line);
   }
 }
-
-.import {
-  margin-top: 6px;
-  border: 0;
-  padding: 0;
-}
-.import label {
-  margin: 6px 0;
-}
-input[type="file"] {
-  width: 100%;
-  height: auto;
-}

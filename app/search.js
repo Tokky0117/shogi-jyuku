@@ -8,6 +8,7 @@ export class Search {
   run(position, options, done, progress, fail, limit = 10000) {
     this.stop();
     const worker = (this.worker = new Worker("./engine.js"));
+    worker.postMessage({ init: true, book: options.book });
     let results = [];
     const finish = (move) => {
       this.stop();

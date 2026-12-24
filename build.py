@@ -71,7 +71,7 @@ shutil.copy('node_modules/tsshogi/LICENSE',out/'tsshogi.txt')
 shutil.copytree('app',out,dirs_exist_ok=True,ignore=shutil.ignore_patterns('main.js'))
 subprocess.run(['node_modules/.bin/esbuild','app/main.js','--bundle','--format=esm','--outfile=dist/main.js'],check=True)
 subprocess.run(['node','icons.cjs'],check=True)
-shutil.copy('node_modules/fflate/LICENSE',out/'fflate.txt')
+(out/'fflate.txt').unlink(missing_ok=True)
 (out/'.nojekyll').touch()
 files=sorted(f for f in out.iterdir() if f.is_file())
 version=sha256(b''.join(sha256(f.read_bytes()).digest() for f in files)).hexdigest()[:16]
