@@ -1,5 +1,5 @@
 const version = "jyuku-BUILD_VERSION";
-const books = "jyuku-books-v1";
+const books = "jyuku-books-v2";
 const core = [
   "./",
   "index.html",
@@ -16,6 +16,8 @@ const core = [
   "progress.bin",
   "credits.html",
   "model.txt",
+  "peta.txt",
+  "fflate.txt",
   "gpl.txt",
   "tsshogi.txt",
 ];

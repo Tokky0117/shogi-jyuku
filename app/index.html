@@ -47,12 +47,23 @@
         <details class="import">
           <summary>追加定跡を読み込む</summary>
           <label for="extra">登録先</label>
-          <select id="extra">
-            <option value="book2">超やねうら定跡</option>
-            <option value="book4">極やねうら定跡</option>
-          </select>
+          <select id="extra"></select>
           <p>
-            <input id="db" type="file" accept=".db" aria-label="定跡ファイル" />
+            <a id="upstream" target="_blank" rel="noopener"
+              >公式ZIPをダウンロード ↗</a
+            >
+          </p>
+          <p>
+            選んだ定跡の公式ZIPまたは展開した .db
+            を指定します。ファイルはこの端末に保存されます。
+          </p>
+          <p>
+            <input
+              id="db"
+              type="file"
+              accept=".db,.zip,application/zip"
+              aria-label="定跡ファイル"
+            />
           </p>
           <p id="importStatus" role="status"></p>
         </details>
@@ -66,9 +77,11 @@
         <details>
           <summary>オフライン設定・ライセンス</summary>
           <p id="offline">初回はオンラインでご利用ください。</p>
-          <button id="download">全定跡を保存（約194 MB）</button>
-          <p><a href="credits.html">使用ソフトと定跡の出典</a></p>
+          <button id="download">新ペタショックを保存（約161 MB）</button>
         </details>
+        <p class="footnote">
+          <a href="credits.html">ライセンス・対応ソース・定跡の出典</a>
+        </p>
       </aside>
       <aside id="play" hidden>
         <div class="row">

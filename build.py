@@ -45,13 +45,12 @@ def compact(source, target):
             file.writelines(group)
     print(target, sum(map(len,rows)), flush=True)
 
+# Only the explicitly MIT-licensed opening book is included in the site.
+for stale in out.glob('*.book.*'):
+    if not stale.name.startswith('peta.book.'):
+        stale.unlink()
 books = [
- ('standard','v4.73_book/standard_book.zip','9eb11fa7495fddd5c24522ec40faac7896a92a4ba274a8baf1f951f318e54575'),
- ('large','v4.73_book/yaneura_book1_V101.zip','9c3a72777326ce6172d02dcd9fcba0d69be629f758f5da3b6f275cee5c826996'),
- ('true','v4.73_book/yaneura_book3.zip','b613e1b59801f5e8f43096cb2498d30360464932365ee4d34346b63c8698e0e0'),
- ('100','BOOK-100T-Shock/100T-shock-book.zip','405ae4bb7d3c721005ced66a4afb3696403414bce4b84b2d6f2514f88374f220'),
- ('700','BOOK-700T-Shock/700T-shock-book.zip','0d14943c5e960fad35d554bea6700edcbd929e9cdb5fa048dc6c472a89cb90c3'),
- ('peta','new_petabook233/new_petabook_20250505c.7z','158a891fcb685af65a7d633541b5af57eb085422ff26372d53f6d92158031fb3')
+ ('peta', 'new_petabook233/new_petabook_20250505c.7z', '158a891fcb685af65a7d633541b5af57eb085422ff26372d53f6d92158031fb3')
 ]
 for name, path, checksum in books:
     target = out / (name+'.book')
@@ -72,6 +71,8 @@ shutil.copy('node_modules/tsshogi/LICENSE',out/'tsshogi.txt')
 shutil.copytree('app',out,dirs_exist_ok=True,ignore=shutil.ignore_patterns('main.js'))
 subprocess.run(['node_modules/.bin/esbuild','app/main.js','--bundle','--format=esm','--outfile=dist/main.js'],check=True)
 subprocess.run(['node','icons.cjs'],check=True)
+shutil.copy('node_modules/fflate/LICENSE',out/'fflate.txt')
+(out/'.nojekyll').touch()
 files=sorted(f for f in out.iterdir() if f.is_file())
 version=sha256(b''.join(sha256(f.read_bytes()).digest() for f in files)).hexdigest()[:16]
 worker=(out/'sw.js').read_text().replace('BUILD_VERSION',version)

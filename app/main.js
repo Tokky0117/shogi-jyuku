@@ -13,6 +13,7 @@ import {
   lookup,
   cacheBooks,
   extras,
+  downloads,
   imported,
   importFile,
 } from "./books";
@@ -700,6 +701,18 @@ for (const [id, text] of [
   ["none", "定跡なし"],
 ])
   $("book").add(new Option(text, id));
+for (const [id, name] of Object.entries(extras))
+  $("extra").add(new Option(name, id));
+function setSource() {
+  const file = downloads[$("extra").value];
+  $("upstream").hidden = !file;
+  if (file)
+    $("upstream").href =
+      "https://github.com/yaneurao/YaneuraOu/releases/download/" + file.path;
+  $("importStatus").textContent = "";
+}
+$("extra").onchange = setSource;
+setSource();
 const extraIds = new Set();
 function addExtra(id) {
   if (extraIds.has(id)) return;
@@ -717,6 +730,8 @@ $("db").onchange = async () => {
   const id = $("extra").value;
   $("start").disabled = true;
   $("db").disabled = true;
+  $("extra").disabled = true;
+  $("importStatus").textContent = "端末内で読み込み中…";
   try {
     await importFile(id, file);
     addExtra(id);
@@ -726,6 +741,7 @@ $("db").onchange = async () => {
     $("importStatus").textContent = error.message;
   } finally {
     $("start").disabled = false;
+    $("extra").disabled = false;
     $("db").disabled = false;
     $("db").value = "";
   }
@@ -747,15 +763,16 @@ if ("serviceWorker" in navigator) {
       $("offline").textContent =
         "本体とAIはオフライン利用可能。定跡は使用時に取得します。";
       $("download").disabled = false;
-      if ((await (await caches.open("jyuku-books-v1")).keys()).length === 96)
-        $("offline").textContent = "本体・AI・全6種類の定跡を保存済みです。";
+      if ((await (await caches.open("jyuku-books-v2")).keys()).length === 16)
+        $("offline").textContent =
+          "本体・AI・新ペタショック定跡を保存済みです。";
       $("download").onclick = async () => {
         $("download").disabled = true;
         try {
           await cacheBooks(
             (n) => ($("offline").textContent = "定跡を保存中 " + n + "%"),
           );
-          $("offline").textContent = "全6種類の定跡を保存しました。";
+          $("offline").textContent = "新ペタショック定跡を保存しました。";
         } catch {
           $("offline").textContent =
             "保存できませんでした。通信と空き容量をご確認ください。";
