@@ -323,7 +323,7 @@ input {
 #more {
   margin-left: auto;
 }
-.empty {
+.panel .empty {
   margin: auto;
   text-align: center;
   color: var(--muted);
@@ -1014,8 +1014,11 @@ dialog::backdrop {
 #stage #last:empty {
   display: none;
 }
-body[data-view="live"] #upper {
-  margin-top: 0;
+body[data-view="live"] #upper:empty {
+  display: none;
+}
+body[data-view="live"] .frame {
+  background: #f1ce91;
 }
 #profile {
   border-radius: 50%;

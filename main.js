@@ -4867,8 +4867,10 @@ function drawBoard() {
       if ([20, 23, 47, 50].includes(i)) el.classList.add("star");
       if (last?.equals(sq2)) el.classList.add("last");
       if (selection?.usi === sq2.usi) el.classList.add("selected");
-      if (options.some((m) => m.to.equals(sq2)))
-        el.classList.add("target", piece ? "capture" : "empty");
+      if (options.some((m) => m.to.equals(sq2))) {
+        el.classList.add("target");
+        if (piece) el.classList.add("capture");
+      }
       const name = piece ? pieceTypeToStringForBoard(piece.type) : "";
       el.setAttribute(
         "aria-label",
