@@ -15,6 +15,7 @@ const strategyName = (id) =>
 import { Search, levels, opponent, choose } from "./search.js";
 import { restore, snapshot, archive, list, loadGame } from "./storage.js";
 import { Analyst, grade, value } from "./analysis.js";
+import { animate, reduceMotion } from "./actor.js";
 import { rivals, opening, dress } from "./rivals.js";
 const $ = (id) => document.getElementById(id);
 const node = (tag, text = "", cls = "") => {
@@ -40,6 +41,7 @@ let game,
   selection = null,
   options = [],
   epoch = 0,
+  actor,
   analyst,
   flashed = -1,
   flashTimer,
@@ -174,6 +176,9 @@ function leave(nextPage) {
   epoch++;
   clearTimeout(flashTimer);
   clearTimeout(idleTimer);
+  actor?.destroy();
+  actor = null;
+  $("table").inert = false;
   $("stage").className = "";
   delete $("stage").dataset.verdict;
   $("promote").close();
@@ -316,11 +321,13 @@ function resume(data) {
   record = buildRecord(game);
   index = flashed = game.moves.length;
   change("live");
-  $("stage").classList.toggle("moving", game.effects);
+  const moving = game.effects && !reduceMotion();
   dress($("backdrop"), game.rival, game.level);
+  if (moving) actor = animate($("backdrop"), game.rival, game.level);
+  $("stage").classList.toggle("moving", moving && !actor);
   $("name").textContent = about(game);
   $("opening").textContent = strategyName(game.book);
-  blink();
+  if (moving && !actor) blink();
   analyst = new Analyst(game, update, { count: pvCount });
   advance();
 }
@@ -435,6 +442,7 @@ function advance() {
     return finish(p.color, "入玉宣言勝ち");
   analyst.focus(index, false);
   render();
+  reactToMove();
   if (!human()) cpuTurn();
 }
 async function cpuTurn() {
@@ -514,6 +522,17 @@ async function finish(winner, reason) {
     notice("棋譜の保存に失敗しました");
     return;
   }
+  if (token !== epoch) return;
+  if (actor && winner) {
+    clearTimeout(flashTimer);
+    $("table").inert = true;
+    drawBoard();
+    $("ply").textContent = index + "手目";
+    $("turn").textContent = g.result;
+    $("last").textContent = reason;
+    delete $("stage").dataset.verdict;
+    await actor.outcome(winner !== g.side);
+  }
   if (token === epoch) navigate("review", { id: g.id, ply: index }, true);
 }
 function mark() {
@@ -543,22 +562,22 @@ function update(ply, done) {
   }
   if (screen !== "live") return;
   renderLive();
+  reactToMove();
+}
+function reactToMove() {
   const mine =
     index % 2 === (game.side === "black" ? 1 : 0) ? index : index - 1;
   const verdict = grade(game, mine);
-  if (
-    !game.effects ||
-    mine <= flashed ||
-    !verdict ||
-    Math.min(game.scores[mine - 1].depth, game.scores[mine].depth) < 7
-  )
-    return;
+  if (!game.effects || mine <= flashed || !verdict) return;
   flashed = mine;
   const mood =
     verdict === "悪手" ? "smile" : verdict === "疑問手" ? "" : "surprise";
   const stage = $("stage");
   stage.classList.remove("smile", "surprise");
-  if (mood) stage.classList.add(mood);
+  if (mood) {
+    stage.classList.add(mood);
+    actor?.react(verdict === "好手");
+  }
   stage.dataset.verdict = verdict;
   $("last").textContent = verdict;
   clearTimeout(flashTimer);
@@ -576,6 +595,7 @@ function renderLive() {
   if (!$("stage").dataset.verdict)
     $("last").textContent = index ? record.current.displayText : "";
   const s = game.scores[index];
+  if (s) actor?.score(value(s) * (game.side === "black" ? -1 : 1));
   $("liveEval").textContent = "先手の評価値　" + format(s);
   const flag = game.marks.includes(index);
   $("mark").textContent = flag ? "要検討に記録済み" : "要検討";
@@ -925,7 +945,7 @@ document.addEventListener("visibilitychange", () => {
     save();
     analyst?.pause();
     remaining?.pause();
-  } else if (analyst) {
+  } else if (analyst && (screen !== "live" || ongoing())) {
     analyst.focus(index, screen === "review");
     render();
   } else remaining?.focus(-1, false);

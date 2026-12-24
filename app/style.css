@@ -1073,3 +1073,13 @@ body[data-view="live"] .frame {
     gap: 0;
   }
 }
+#backdrop .puppet {
+  clip-path: none;
+  pointer-events: none;
+}
+.final-pose {
+  position: fixed;
+  z-index: 10;
+  transform-origin: center;
+  pointer-events: none;
+}

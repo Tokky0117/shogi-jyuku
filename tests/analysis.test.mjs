@@ -105,10 +105,12 @@ test("review runs two distinct positions, worst loss first, and cancels immediat
 });
 test("only human mistakes become homework, before the move, also as white", () => {
   const g = fixture();
+  assert.deepEqual(summary(g).problems, []);
+  for (const s of Object.values(g.scores)) s.stable = true;
   assert.deepEqual(summary(g).problems, [0, 2]);
   assert.equal(grade(g, 1), "悪手");
   g.side = "white";
-  assert.equal(loss(g, 4), 830);
+  assert.equal(Math.round(loss(g, 4)), 31);
   assert.deepEqual(summary(g).problems, [3]);
   g.scores[3].pv = [g.moves[3]];
   assert.deepEqual(summary(g).problems, []);
