@@ -3,6 +3,8 @@ const books = "jyuku-books-v2";
 const core = [
   "./",
   "index.html",
+  "gallery.html",
+  "gallery.js",
   "style.css",
   "main.js",
   "icon.svg",

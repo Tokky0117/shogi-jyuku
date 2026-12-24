@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <title>キャラクター再生｜将棋塾</title>
+    <link rel="stylesheet" href="style.css" />
+    <style>
+      #app {
+        display: flex;
+        flex-direction: column;
+        max-width: 720px;
+      }
+      #app #stage {
+        margin: 0;
+        max-height: none;
+        align-self: stretch;
+        border-radius: 0;
+        height: auto;
+        container-type: size;
+      }
+      #app #backdrop .actor {
+        block-size: min(96cqh, 98cqw);
+        bottom: 0;
+      }
+      #app #stage.paused .actor {
+        animation-play-state: paused;
+      }
+      #app #stage.moving .actor {
+        --expression: var(--face, 0%) !important;
+      }
+      #app #stage.surprise .actor {
+        animation: surprised 0.52s ease-out;
+      }
+      #app #stage.smile .actor {
+        animation: nod 0.72s ease-in-out;
+      }
+      #settingsPanel {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 14px;
+        padding: clamp(12px, 3vh, 24px) 16px;
+        align-items: end;
+      }
+      #settingsPanel label {
+        display: grid;
+        gap: 5px;
+        min-width: 0;
+        font-size: 14px;
+        color: var(--muted);
+      }
+      #settingsPanel select,
+      #settingsPanel button {
+        width: 100%;
+        height: 46px;
+        font-size: 16px;
+      }
+      @media (orientation: landscape) and (max-height: 540px) {
+        #app {
+          flex-direction: row;
+          max-width: 1000px;
+        }
+        #settingsPanel {
+          width: min(40vw, 300px);
+          grid-template-columns: 1fr;
+          align-content: center;
+          gap: 8px;
+          padding: 8px 14px;
+        }
+        #settingsPanel select,
+        #settingsPanel button {
+          height: 40px;
+        }
+      }
+    </style>
+    <script type="module" src="gallery.js"></script>
+  </head>
+  <body>
+    <main id="app">
+      <section id="stage" aria-label="キャラクター">
+        <div id="backdrop"></div>
+      </section>
+      <div id="settingsPanel">
+        <label>キャラクター<select id="who"></select></label>
+        <label>段級位<select id="rank"></select></label>
+        <label>モーション<select id="action"></select></label>
+        <button id="play" class="primary">一時停止</button>
+      </div>
+    </main>
+  </body>
+</html>
