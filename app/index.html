@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#f6f5ef" />
+    <title>将棋塾</title>
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="icon" href="icon.svg" />
+    <link rel="apple-touch-icon" href="icon-192.png" />
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="main.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="top">
+        <h1><img src="icon.svg" alt="" />将棋塾</h1>
+        <nav>
+          <button id="home">対局</button><button id="history">対戦履歴</button>
+        </nav>
+      </div>
+    </header>
+    <main>
+      <section id="table">
+        <div id="upper" class="player"></div>
+        <div class="frame">
+          <div id="files"></div>
+          <div id="board"></div>
+          <div id="ranks"></div>
+        </div>
+        <div id="lower" class="player"></div>
+        <div id="flash" role="status"></div>
+      </section>
+      <aside id="setup">
+        <h2>対局設定</h2>
+        <label>手番</label>
+        <div class="switch">
+          <button id="black">▲ 先手</button><button id="white">△ 後手</button>
+        </div>
+        <label for="level">CPUの強さ <small>アマ・目安</small></label
+        ><select id="level"></select>
+        <label for="book">定跡</label
+        ><select id="book"></select>
+        <details class="import">
+          <summary>追加定跡を読み込む</summary>
+          <label for="extra">登録先</label>
+          <select id="extra">
+            <option value="book2">超やねうら定跡</option>
+            <option value="book4">極やねうら定跡</option>
+          </select>
+          <p>
+            <input id="db" type="file" accept=".db" aria-label="定跡ファイル" />
+          </p>
+          <p id="importStatus" role="status"></p>
+        </details>
+        <label class="check"
+          ><input id="effects" type="checkbox" checked />好手・悪手の演出</label
+        >
+        <button class="primary" id="start">対局開始</button>
+        <div class="footnote">
+          やねうら王 × つようら王11mini<br />評価は手加減なし・探索は最長10秒
+        </div>
+        <details>
+          <summary>オフライン設定・ライセンス</summary>
+          <p id="offline">初回はオンラインでご利用ください。</p>
+          <button id="download">全定跡を保存（約194 MB）</button>
+          <p><a href="credits.html">使用ソフトと定跡の出典</a></p>
+        </details>
+      </aside>
+      <aside id="play" hidden>
+        <div class="row">
+          <h2 id="turn"></h2>
+          <span id="ply"></span>
+        </div>
+        <p id="meta"></p>
+        <div id="tools" class="row">
+          <button id="mark"><span aria-hidden="true">⚑</span> 要検討</button>
+          <button id="resign">投了</button>
+        </div>
+        <div id="evaluation">
+          <div class="row">
+            <small>評価値 ・ 先手視点</small><b id="score"></b>
+          </div>
+          <div class="bar"><div id="advantage"></div></div>
+          <div class="row"><small>▲ 先手</small><small>△ 後手</small></div>
+          <div id="comment"></div>
+        </div>
+        <div id="review">
+          <div class="row controls">
+            <button id="begin" aria-label="初期局面">|‹</button
+            ><button id="prev" aria-label="前の手">‹</button
+            ><button id="next" aria-label="次の手">›</button
+            ><button id="end" aria-label="終局">›|</button>
+          </div>
+          <div id="pins"></div>
+          <h3>候補手と読み筋</h3>
+          <div id="lines"></div>
+        </div>
+        <div class="row">
+          <h3>棋譜</h3>
+          <small id="pending"></small>
+        </div>
+        <div id="moves"></div>
+        <button id="again" class="primary">新しい対局</button>
+      </aside>
+      <section id="archive" hidden>
+        <div class="row">
+          <h2>対戦履歴</h2>
+          <small id="total"></small>
+        </div>
+        <div id="games"></div>
+      </section>
+      <p id="notice" role="alert" hidden></p>
+    </main>
+    <dialog id="promote">
+      <h2>駒を成りますか？</h2>
+      <div class="row">
+        <button id="plain">不成</button
+        ><button id="promoted" class="primary">成る</button>
+      </div>
+    </dialog>
+  </body>
+</html>

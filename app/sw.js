@@ -1,0 +1,59 @@
+const version = "jyuku-BUILD_VERSION";
+const books = "jyuku-books-v1";
+const core = [
+  "./",
+  "index.html",
+  "style.css",
+  "main.js",
+  "icon.svg",
+  "icon-192.png",
+  "icon-512.png",
+  "manifest.webmanifest",
+  "engine.js",
+  "yaneuraou.mini.js",
+  "yaneuraou.mini.wasm",
+  "nn.bin",
+  "progress.bin",
+  "credits.html",
+  "model.txt",
+  "gpl.txt",
+  "tsshogi.txt",
+];
+self.addEventListener("install", (event) =>
+  event.waitUntil(caches.open(version).then((cache) => cache.addAll(core))),
+);
+self.addEventListener("activate", (event) =>
+  event.waitUntil(
+    (async () => {
+      for (const key of await caches.keys())
+        if (
+          key.startsWith("jyuku-") &&
+          key !== version &&
+          key !== books &&
+          key !== "jyuku-imports-v1"
+        )
+          await caches.delete(key);
+      await clients.claim();
+    })(),
+  ),
+);
+self.addEventListener("fetch", (event) => {
+  const url = new URL(event.request.url);
+  if (
+    !url.href.startsWith(self.registration.scope) ||
+    event.request.method !== "GET"
+  )
+    return;
+  event.respondWith(
+    (async () => {
+      const isBook = url.pathname.includes(".book.");
+      const cache = await caches.open(isBook ? books : version);
+      const cached = await cache.match(event.request, { ignoreSearch: true });
+      if (cached) return cached;
+      const response = await fetch(event.request);
+      if (response.ok && isBook)
+        await cache.put(event.request, response.clone());
+      return response;
+    })(),
+  );
+});

@@ -1,0 +1,14 @@
+{
+  "name": "shogi-jyuku",
+  "private": true,
+  "scripts": {
+    "build": "python3 build.py",
+    "start": "python3 -m http.server 8080 --bind 127.0.0.1 --directory dist"
+  },
+  "dependencies": {
+    "@resvg/resvg-js": "^2.6.2",
+    "7zip-bin": "^5.2.0",
+    "esbuild": "^0.28.2",
+    "tsshogi": "^2.3.4"
+  }
+}
