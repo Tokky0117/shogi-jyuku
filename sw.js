@@ -1,4 +1,4 @@
-const version = "jyuku-f4e603e687b18a14";
+const version = "jyuku-c3654c76d2d12aa7";
 const books = "jyuku-books-v2";
 const core = [
   "./",
@@ -17,7 +17,7 @@ const core = [
   "credits.html",
   "model.txt",
   "peta.txt",
-  "fflate.txt",
+
   "gpl.txt",
   "tsshogi.txt",
 ];
@@ -28,12 +28,7 @@ self.addEventListener("activate", (event) =>
   event.waitUntil(
     (async () => {
       for (const key of await caches.keys())
-        if (
-          key.startsWith("jyuku-") &&
-          key !== version &&
-          key !== books &&
-          key !== "jyuku-imports-v1"
-        )
+        if (key.startsWith("jyuku-") && key !== version && key !== books && key !== "jyuku-imports-v1")
           await caches.delete(key);
       await clients.claim();
     })(),
