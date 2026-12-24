@@ -58,6 +58,28 @@
         height: 46px;
         font-size: 16px;
       }
+      #buttons,
+      #stances,
+      #reactions {
+        display: flex;
+        gap: 6px;
+      }
+      #buttons {
+        flex-direction: column;
+        grid-column: 1/-1;
+        gap: 12px;
+      }
+      #buttons button {
+        padding: 0 2px;
+      }
+      #settingsPanel.pilot {
+        grid-template-columns: 1fr 1fr 1fr;
+        gap: 12px;
+      }
+      #settingsPanel.pilot #play {
+        grid-column: 3;
+        grid-row: 1;
+      }
       @media (orientation: landscape) and (max-height: 540px) {
         #app {
           flex-direction: row;
@@ -69,6 +91,18 @@
           align-content: center;
           gap: 8px;
           padding: 8px 14px;
+        }
+        #settingsPanel.pilot {
+          width: min(49vw, 375px);
+          grid-template-columns: 1fr 1fr;
+          gap: 10px;
+        }
+        #settingsPanel.pilot #play {
+          grid-column: 1/-1;
+          grid-row: 3;
+        }
+        #buttons button {
+          font-size: 14px;
         }
         #settingsPanel select,
         #settingsPanel button {
@@ -86,7 +120,20 @@
       <div id="settingsPanel">
         <label>キャラクター<select id="who"></select></label>
         <label>段級位<select id="rank"></select></label>
-        <label>モーション<select id="action"></select></label>
+        <label id="legacy">モーション<select id="action"></select></label>
+        <div id="buttons" hidden>
+          <div id="stances" role="group" aria-label="形勢">
+            <button data-state="even">通常</button
+            ><button data-state="behind">劣勢</button
+            ><button data-state="ahead">優勢</button>
+          </div>
+          <div id="reactions" role="group" aria-label="反応">
+            <button data-reaction="good">好手</button
+            ><button data-reaction="bad">悪手</button
+            ><button data-reaction="win">勝利</button
+            ><button data-reaction="lose">敗北</button>
+          </div>
+        </div>
         <button id="play" class="primary">一時停止</button>
       </div>
     </main>

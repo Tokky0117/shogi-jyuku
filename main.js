@@ -4501,6 +4501,251 @@ var Analyst = class {
   }
 };
 
+// app/motion.js
+var types = [
+  "balance",
+  "active",
+  "calm",
+  "balance",
+  "active",
+  "calm",
+  "active",
+  "balance"
+];
+var gestureMs = 3e3;
+var styles = {
+  calm: { rate: 1.36, breathe: 3.2, sway: 4.2, tilt: 1.9 },
+  active: { rate: 2.25, breathe: 5, sway: 8, tilt: 3.6 },
+  balance: { rate: 1.72, breathe: 4, sway: 6, tilt: 2.7 }
+};
+var clamp = (t) => Math.max(0, Math.min(1, t));
+function ease(t) {
+  t = clamp(t);
+  return t * t * (3 - 2 * t);
+}
+function situation(score, previous) {
+  if (score >= 300 || score > 180 && previous === "ahead") return "ahead";
+  if (score <= -300 || score < -180 && previous === "behind") return "behind";
+  return "even";
+}
+var fade = (t) => (1 - Math.cos(Math.PI * clamp(t))) / 2;
+var release = {
+  fist: 1050,
+  wrist: 1050,
+  shoulder: 930,
+  x: 930,
+  roll: 930,
+  lean: 930,
+  angle: 800,
+  y: 800,
+  hair: 660
+};
+var Motion = class {
+  base = "even";
+  candidate = "even";
+  since = 0;
+  event = null;
+  constructor(id) {
+    this.type = types[id];
+  }
+  score(cp, now) {
+    const state = situation(cp, this.base);
+    if (state !== this.candidate) {
+      this.candidate = state;
+      this.since = now;
+    }
+  }
+  react(event, now, preview = false) {
+    if (this.end) return;
+    this.previous = this.event ? this.sample(now) : null;
+    this.event = event;
+    this.at = now;
+    this.end = !preview && (event === "win" || event === "lose");
+  }
+  sample(now) {
+    if (now - this.since >= 550) this.base = this.candidate;
+    const age = now - this.at;
+    if (!this.end && age >= gestureMs) this.event = null;
+    const t = now / 1e3;
+    const rest = pose(this.type, this.base, t, 0);
+    if (!this.event) return rest;
+    const gesture = pose(this.type, this.event, t, age / 1e3);
+    const enter = fade(age / (this.event === "good" ? 280 : 500));
+    for (const key2 in rest) {
+      const leave2 = this.end ? 1 : fade((gestureMs - age) / (release[key2] || 740));
+      const start2 = this.previous?.[key2] ?? rest[key2];
+      const upper = start2 + (gesture[key2] - start2) * enter;
+      rest[key2] += (upper - rest[key2]) * leave2;
+    }
+    if (enter === 1) this.previous = null;
+    return rest;
+  }
+};
+function pulse(t, start2, peak, finish2) {
+  return ease((t - start2) / (peak - start2)) * ease((finish2 - t) / (finish2 - peak));
+}
+function pose(type, state, t, age) {
+  const { rate, breathe, sway, tilt } = styles[type];
+  const live = type === "active", calm = type === "calm";
+  const beat = t * rate, breath = Math.sin(beat);
+  const scan = Math.sin(beat * 0.52);
+  const look = pulse(t % (live ? 4.4 : 6.2), 0.3, 1.6, 3.7);
+  const dip = pulse(age, 0.34, 0.84, 1.52), settle = pulse(age, 1.46, 2.07, 2.72);
+  const recoil = pulse(age, 0, 0.29, 1.14);
+  const laugh = pulse(age, 0.18, 0.54, 0.95) + 0.8 * pulse(age, 0.86, 1.19, 1.55) + 0.5 * pulse(age, 1.5, 1.83, 2.22);
+  const base = {
+    x: sway * Math.sin(beat * 0.81),
+    roll: tilt * 0.62 * Math.sin(beat * 0.81 - 0.23),
+    wrist: 0,
+    shoulder: -breathe * breath,
+    y: -breath * 2.1,
+    angle: tilt * Math.sin(beat * 0.58),
+    hair: 0.65 * sway * Math.sin(beat - 0.74),
+    lean: 0,
+    brow: 0,
+    lid: 0,
+    smile: 0,
+    surprise: 0,
+    worry: 0,
+    tears: 0,
+    grimace: 0,
+    fist: 0,
+    smirk: 0,
+    jaw: 0
+  };
+  switch (state) {
+    case "even":
+      base.angle += look * (live ? -4 : 3);
+      base.y += look * (live ? 6 : 4);
+      base.lean = 0.018 * look;
+      base.x += look * (live ? 7 : -5);
+      break;
+    case "behind":
+      base.x += scan * (live ? 12 : 7);
+      base.roll += scan * (live ? 3 : 1.8);
+      base.y += look * 7;
+      base.shoulder += look * 4;
+      base.angle += scan * 3;
+      base.lid = calm ? 0.45 : 0.05;
+      base.worry = live ? 1 : 0.6;
+      base.brow = calm ? 2 : 0;
+      base.angle += calm ? -2 : live ? -3 : 7;
+      base.lean = live ? 0.055 : 0.018;
+      base.y += live ? 8 : 4;
+      break;
+    case "ahead":
+      base.x -= look * (live ? 13 : 8);
+      base.angle += scan * 4;
+      base.roll -= look * 3;
+      base.y += look * 6;
+      base.lean = -0.026 * look;
+      base.smile = live ? 1 : calm ? 0.43 : 0.8;
+      base.lid = calm ? 0.35 : 0.08;
+      base.shoulder += live ? -4 : 3;
+      base.y -= live ? 5 : 2;
+      base.angle += live ? -4 : 2;
+      break;
+    case "good":
+      base.brow = -3;
+      base.surprise = calm ? 0.48 : 1;
+      if (calm) {
+        base.y += 16 * dip + 7 * settle - 5 * recoil;
+        base.shoulder += 6 * dip;
+        base.angle += 5 * recoil - 6 * dip;
+        base.x += 7 * dip;
+        base.lid = 0.62 * dip;
+        base.surprise *= 1 - dip;
+      } else if (live) {
+        base.x += -21 * recoil + 10 * dip - 7 * settle;
+        base.roll += -5 * recoil + 3 * dip;
+        base.y += -10 * recoil + 11 * dip - 4 * settle;
+        base.lean = -0.1 * recoil + 0.033 * dip;
+        base.angle += -10 * recoil + 5 * dip - 5 * settle;
+        base.shoulder += -6 * recoil + 5 * dip;
+        base.worry = 1;
+        base.tears = ease(age * 2);
+      } else {
+        base.x += 14 * recoil - 9 * dip;
+        base.angle += 8 * recoil - 6 * dip + 4 * settle;
+        base.lean = -0.06 * recoil + 0.05 * dip;
+        base.y += -8 * recoil + 9 * dip + 6 * settle;
+        base.shoulder += 4 * dip;
+      }
+      break;
+    case "bad":
+      base.smile = calm ? 0.42 : 1;
+      base.lid = calm ? 0.58 : 0.12;
+      if (calm) {
+        base.smirk = ease(age);
+        base.angle -= 4 + 5 * dip;
+        base.x -= 12 * ease(age / 1.4);
+        base.roll -= 3 * ease(age / 1.4);
+        base.y += 8 * recoil - 5 * dip + 5 * settle;
+      } else if (live) {
+        base.jaw = 0.2 + 0.8 * laugh;
+        base.shoulder += 9 * laugh - 3;
+        base.y += 16 * laugh - 7;
+        base.x += 12 * dip - 9 * settle;
+        base.angle += 7 * recoil - 5 * dip + 6 * settle;
+        base.lean = 0.055 * laugh - 0.03;
+      } else {
+        base.y += 16 * dip + 9 * settle - 6 * recoil;
+        base.shoulder += 5 * dip + 3 * settle;
+        base.x -= 10 * dip;
+        base.angle += 5 * recoil - 6 * dip;
+        base.lid += 0.5 * dip;
+      }
+      break;
+    case "win":
+      base.smile = 1;
+      base.lid = calm ? 0.28 : 0;
+      base.shoulder -= calm ? 1 : 4;
+      base.y -= live ? 7 : 3;
+      base.angle += calm ? -4 : live ? -6 : 1;
+      const lift = pulse(age, 0.12, 0.58, 1.25);
+      base.x += (live ? 14 : 8) * lift - 7 * settle;
+      base.roll += (live ? 4 : 2) * lift - 2 * settle;
+      base.y += 9 * recoil - 5 * lift + (calm ? 9 : 6) * settle;
+      base.angle += 5 * dip - 4 * settle;
+      base.lean = -0.035 * lift;
+      if (live) {
+        base.fist = ease((age - 0.08) / 0.43);
+        base.wrist = -24 * lift + 16 * dip - 21 * settle;
+        base.jaw = 0.8;
+        base.shoulder += 5 * dip - 3 * settle;
+      }
+      break;
+    case "lose":
+      base.worry = live ? 1 : 0.55;
+      base.lid = live ? 0.32 : calm ? 1 : 0.72;
+      base.shoulder += live ? 0 : 7 * ease(age);
+      base.y += live ? 6 : 12 * ease(age);
+      base.angle += calm ? 4 : live ? 6 : -8;
+      const bow = ease((age - 0.35) / 1.15);
+      base.x += -9 * recoil + (live ? 13 : 7) * bow;
+      base.roll += -3 * recoil + 3 * bow;
+      base.lean = 0.032 * bow - 0.045 * recoil;
+      base.y += -8 * recoil + 5 * bow - 5 * settle;
+      base.shoulder += 5 * bow - 3 * settle;
+      base.angle += 4 * bow - 6 * recoil;
+      if (live) {
+        base.fist = ease(age * 2);
+        base.grimace = 1;
+        base.wrist = -18 * dip + 23 * bow + 3 * Math.sin(age * 22) * settle;
+        base.x += Math.sin(age * 32) * 0.9;
+      } else if (!calm) base.jaw = dip * 0.55;
+      break;
+  }
+  if (["good", "bad", "win", "lose"].includes(state)) {
+    const lead = pulse(age, 0.22, 0.7, 1.38) + 0.65 * pulse(age, 1.35, 1.88, 2.54);
+    base.roll += (live ? 3 : 1.8) * (lead - recoil);
+    base.shoulder += 3 * lead;
+    base.hair += (live ? 4 : 2.8) * (pulse(age, 0.52, 1.03, 1.74) - settle);
+  }
+  base.hair += 2.8 * (pulse(age, 0.21, 0.54, 1.35) - recoil) * Number(state === "good" || state === "bad");
+  return base;
+}
+
 // app/rivals.js
 var rivals = [
   ["\u6FAA", "\u632F\u308A\u98DB\u8ECA\u30D0\u30E9\u30F3\u30B9\u6D3E", "fourth"],
@@ -4670,16 +4915,16 @@ function rotate2(c, x, y, deg) {
 function arm(c, m, level) {
   if (m.fist < 0.01) return;
   c.save();
-  const x = 55 + 19 * m.grimace, y = 326 - m.fist * (165 - 46 * m.grimace);
+  const x = 55 + 19 * m.grimace, y = 342 - m.fist * (181 - 46 * m.grimace) + m.wrist;
   c.translate(x, y);
-  c.rotate((-13 + 23 * m.grimace + 9 * (1 - m.fist)) * rad);
+  c.rotate((-13 + m.wrist * 0.25 + 23 * m.grimace + 9 * (1 - m.fist)) * rad);
   const ink = "#733c36", skin = "#ffdfc7";
   shape(c, "M-15 12L-18 70H31L15 8Z", skin, ink, 1.6);
   shape(c, "M-16 11L-17 32 15 37 16 9Z", "#e9ac90");
-  shape(c, "M-23 33Q4 39 26 30L45 165H-47Z", "#fff3db", "#402835", 1.8);
+  shape(c, "M-23 33Q4 39 26 30L45 205H-47Z", "#fff3db", "#402835", 1.8);
   shape(
     c,
-    "M-31 40Q0 54 34 36L61 166H-66L-45 98Z",
+    "M-31 40Q0 54 34 36L69 228H-77L-45 98Z",
     fabrics[level],
     "#262334",
     2
@@ -4842,19 +5087,26 @@ async function model(id, rank) {
     c.translate(156, 312);
     c.scale(0.948, 0.948);
     c.translate(-156, -312);
-    c.translate(x + m.x, 312);
+    c.translate(x + m.x * 0.55, 312);
+    c.rotate(0.087 * Math.tanh((m.roll * rad + m.x / 440) / 0.087));
     c.scale(1 + m.lean * 0.5, 1 - m.shoulder / 145);
     c.translate(-x, -312);
     c.drawImage(layer, 0, 0);
+    c.drawImage(layer, 0, 308, 312, 4, 0, 311, 312, 22);
     c.fillStyle = skin;
     c.beginPath();
     c.ellipse(x, 168, id === 1 ? 33 : 21, 23, 0, 0, Math.PI * 2);
     c.fill();
     c.save();
-    c.translate(0, m.y * 0.77 - m.shoulder * 1.5 + (id === 1 ? 4 : 3));
+    const neck = Math.min(9, Math.max(-4, m.y * 0.55));
+    c.translate(0, neck + (id === 1 ? 6 : 4));
+    const pitch = 1 - Math.max(0, m.y) * 3e-3;
+    c.translate(x, 178);
+    c.scale(1, pitch);
+    c.translate(-x, -178);
     rotate2(c, x, 178, m.angle);
     c.translate(x, 168);
-    c.scale(1 + m.lean, 1 + m.lean);
+    c.scale(1 + m.lean, Math.min(1 + m.lean, 1.025 + m.shoulder / 160));
     c.translate(-x, -168);
     c.save();
     if (id === 1) {
@@ -4880,154 +5132,6 @@ async function model(id, rank) {
     arm(c, m, rank);
     c.restore();
   };
-}
-
-// app/motion.js
-var types = [
-  "balance",
-  "active",
-  "calm",
-  "balance",
-  "active",
-  "calm",
-  "active",
-  "balance"
-];
-var styles = {
-  calm: { rate: 1.36, breathe: 1.3, sway: 0.35, tilt: 0.4 },
-  active: { rate: 2.25, breathe: 2.8, sway: 2.4, tilt: 1.4 },
-  balance: { rate: 1.72, breathe: 2, sway: 1.1, tilt: 0.8 }
-};
-var clamp = (t) => Math.max(0, Math.min(1, t));
-function ease(t) {
-  t = clamp(t);
-  return t * t * (3 - 2 * t);
-}
-function situation(score, previous) {
-  if (score >= 300 || score > 180 && previous === "ahead") return "ahead";
-  if (score <= -300 || score < -180 && previous === "behind") return "behind";
-  return "even";
-}
-var Motion = class {
-  base = "even";
-  candidate = "even";
-  since = 0;
-  event = null;
-  constructor(id) {
-    this.type = types[id];
-  }
-  score(cp, now) {
-    const state = situation(cp, this.base);
-    if (state !== this.candidate) {
-      this.candidate = state;
-      this.since = now;
-    }
-  }
-  react(event, now) {
-    if (this.end) return;
-    this.event = event;
-    this.at = now;
-    this.end = event === "win" || event === "lose";
-  }
-  sample(now) {
-    if (now - this.since >= 550) this.base = this.candidate;
-    if (!this.end && now - this.at >= 1700) this.event = null;
-    return pose(
-      this.type,
-      this.event || this.base,
-      now / 1e3,
-      (now - (this.event ? this.at : this.since + 550)) / 1e3
-    );
-  }
-};
-function pose(type, state, t, age) {
-  const { rate, breathe, sway, tilt } = styles[type];
-  const live = type === "active", calm = type === "calm";
-  const beat = t * rate, breath = Math.sin(beat);
-  const nod = Math.sin(Math.PI * ease((age - 0.15) / 0.8));
-  const base = {
-    x: sway * Math.sin(beat * 0.81),
-    shoulder: -breathe * breath,
-    y: -breath * 0.7,
-    angle: tilt * Math.sin(beat * 0.58),
-    hair: sway * Math.sin(beat - 0.74),
-    lean: 0,
-    brow: 0,
-    lid: 0,
-    smile: 0,
-    surprise: 0,
-    worry: 0,
-    tears: 0,
-    grimace: 0,
-    fist: 0,
-    smirk: 0,
-    jaw: 0
-  };
-  switch (state) {
-    case "behind":
-      base.lid = calm ? 0.45 : 0.05;
-      base.worry = live ? 1 : 0.6;
-      base.brow = calm ? 2 : 0;
-      base.angle += calm ? -2 : live ? -3 : 7;
-      base.lean = live ? 0.055 : 0.018;
-      base.y += live ? 8 : 4;
-      break;
-    case "ahead":
-      base.smile = live ? 1 : calm ? 0.43 : 0.8;
-      base.lid = calm ? 0.35 : 0.08;
-      base.shoulder += live ? -4 : 3;
-      base.y -= live ? 5 : 2;
-      base.angle += live ? -4 : 2;
-      break;
-    case "good":
-      base.brow = -3;
-      base.surprise = calm ? 0.48 : 1;
-      base.y += calm ? 10 * nod : live ? -8 * nod : -4 * nod;
-      base.lean = live ? -0.064 * nod : 0;
-      base.angle += live ? -6 : calm ? 1 : 3;
-      if (live) {
-        base.worry = 1;
-        base.tears = ease(age * 2);
-      }
-      break;
-    case "bad":
-      base.smile = calm ? 0.42 : 1;
-      base.lid = calm ? 0.58 : 0.12;
-      if (calm) base.smirk = ease(age);
-      if (live) {
-        base.jaw = 0.6 + 0.4 * Math.sin(age * 17);
-        base.shoulder += base.jaw * 4;
-      }
-      base.angle += live ? 7 : calm ? -5 : -2;
-      base.y += live ? -6 : calm ? -1 : nod * 8;
-      break;
-    case "win":
-      base.smile = 1;
-      base.lid = calm ? 0.28 : 0;
-      base.shoulder -= calm ? 1 : 4;
-      base.y -= live ? 7 : 3;
-      base.angle += calm ? -4 : live ? -6 : 1;
-      if (live) {
-        base.fist = ease((age - 0.08) / 0.43);
-        base.jaw = 0.8;
-        base.y -= nod * 3;
-      }
-      break;
-    case "lose":
-      base.worry = live ? 1 : 0.55;
-      base.lid = live ? 0.32 : calm ? 1 : 0.72;
-      base.shoulder += live ? 0 : 7 * ease(age);
-      base.y += live ? 6 : 12 * ease(age);
-      base.angle += calm ? 4 : live ? 6 : -8;
-      base.lean = 0.022;
-      if (live) {
-        base.fist = ease(age * 2);
-        base.grimace = 1;
-        base.x += Math.sin(age * 32) * 0.9;
-      } else if (!calm) base.jaw = nod * 0.55;
-      break;
-  }
-  return base;
 }
 
 // app/actor.js
@@ -5113,7 +5217,7 @@ function animate(target, id, rank) {
       document.body.append(canvas);
       return new Promise((resolve) => {
         finish2 = resolve;
-        timer = setTimeout(resolve, 2050);
+        timer = setTimeout(resolve, gestureMs);
       });
     }
   };
@@ -5668,11 +5772,14 @@ function reactToMove() {
   stage.dataset.verdict = verdict;
   $("last").textContent = verdict;
   clearTimeout(flashTimer);
-  flashTimer = setTimeout(() => {
-    stage.classList.remove("smile", "surprise");
-    delete stage.dataset.verdict;
-    renderLive();
-  }, 1700);
+  flashTimer = setTimeout(
+    () => {
+      stage.classList.remove("smile", "surprise");
+      delete stage.dataset.verdict;
+      renderLive();
+    },
+    actor && mood ? gestureMs : 1700
+  );
 }
 function renderLive() {
   $("turn").textContent = (human() ? "\u3042\u306A\u305F\u306E\u624B\u756A" : "\u76F8\u624B\u306E\u624B\u756A") + (record.position.checked ? "\u3000\u738B\u624B" : "");

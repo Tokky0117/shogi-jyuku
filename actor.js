@@ -1,5 +1,5 @@
 import { model } from "./puppet.js";
-import { Motion, ease } from "./motion.js";
+import { Motion, ease, gestureMs } from "./motion.js";
 
 export const reduceMotion = () =>
   matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -108,7 +108,7 @@ export function animate(target, id, rank) {
       document.body.append(canvas);
       return new Promise((resolve) => {
         finish = resolve;
-        timer = setTimeout(resolve, 2050);
+        timer = setTimeout(resolve, gestureMs);
       });
     },
   };
