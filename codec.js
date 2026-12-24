@@ -1,4 +1,4 @@
-import { mistakes } from "./analysis.js";
+import { mistakes } from "./judgment.js";
 const drops = "PLNSGBR",
   ranks = "abcdefghi";
 const sq = (s) => (Number(s[0]) - 1) * 9 + ranks.indexOf(s[1]);
@@ -41,7 +41,7 @@ export function summary(g) {
 // Each move takes two bytes. Preserve signed evaluations, mate type, depth,
 // convergence state and variable-length lines without duplicating positions.
 export function pack(g) {
-  const { moves, marks, scores, drafts, ...meta } = g;
+  const { moves, marks, scores, drafts, budgets, ...meta } = g;
   const words = [];
   for (let ply = 0; ply <= moves.length; ply++) {
     const s = scores[ply];
@@ -53,8 +53,8 @@ export function pack(g) {
       words.push(s.score > 0 ? 100 : 101);
       continue;
     }
-    const lines = s.lines?.length ? s.lines : [s];
-    words.push(lines.length + (s.stable ? 8 : 0));
+    const lines = [s, ...(s.lines?.slice(1) || [])];
+    words.push(lines.length + (s.stable ? 8 : 0) + (s.scoreStable ? 16 : 0));
     for (const l of lines) {
       const pv = (l.pv || []).slice(0, 8);
       words.push(
@@ -68,6 +68,7 @@ export function pack(g) {
   return {
     ...meta,
     version: 2,
+    budgets: Uint8Array.from(budgets || []),
     moves: Uint16Array.from(moves, encodeMove),
     marks: new Uint32Array(marks),
     analysis: new Uint16Array(words),
@@ -75,7 +76,7 @@ export function pack(g) {
 }
 export function unpack(raw) {
   if (!raw || raw.version !== 2) return normalize(raw);
-  const { version, analysis: a, moves, marks, ...meta } = raw;
+  const { version, analysis: a, moves, marks, budgets, ...meta } = raw;
   const scores = {};
   let at = 0;
   for (let p = 0; p <= moves.length; p++) {
@@ -98,10 +99,12 @@ export function unpack(raw) {
       lines.push({ depth: h >> 5, unit: h & 16 ? "mate" : "cp", score, pv });
     }
     scores[p] = { ...lines[0], lines, stable: !!(flag & 8) };
+    if (flag & 16) scores[p].scoreStable = true;
   }
   return {
     ...meta,
     scores,
+    budgets: Array.from(budgets || []),
     marks: Array.from(marks),
     moves: Array.from(moves, decodeMove),
   };

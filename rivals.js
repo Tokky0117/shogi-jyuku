@@ -17,7 +17,7 @@ export function opening(id) {
 }
 // The costume is a separate layer so the face can move with each expression.
 // Nine woven lapels, sleeve silhouettes and fastenings share the same artwork.
-const fabrics = [
+export const fabrics = [
   "#705852",
   "#405c54",
   "#3e5678",
@@ -28,7 +28,7 @@ const fabrics = [
   "#252532",
   "#302337",
 ];
-const seams = [
+export const seams = [
   "#c7afa0",
   "#a3cabf",
   "#c3d7e3",
@@ -39,7 +39,7 @@ const seams = [
   "#ebce89",
   "#f1c65d",
 ];
-function haori(id, n) {
+export function haori(id, n) {
   const x = [53, 51, 50, 51, 52, 49, 50, 51][id];
   const dx = n % 3,
     length = 13 + dx * 2 + Math.floor(n / 3) * 2;
@@ -86,7 +86,7 @@ function haori(id, n) {
     })
     .join("");
   return (
-    '<svg viewBox="0 0 100 100" aria-hidden="true">' +
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" aria-hidden="true">' +
     sides +
     '<path d="M' +
     (x - 17) +
@@ -117,10 +117,8 @@ export function dress(target, id, rank) {
   portrait.setAttribute("aria-hidden", "true");
   portrait.innerHTML = haori(id, rank);
   target.replaceChildren(portrait);
-  if (!masks.has(id)) masks.set(id, silhouette(id));
-  masks
-    .get(id)
-    .then((src) => {
+  parts(id)
+    .then(({ mask: src }) => {
       portrait.style.setProperty("--mask", "url(" + src + ")");
     })
     .catch(() => masks.delete(id));
@@ -128,6 +126,10 @@ export function dress(target, id, rank) {
 // Composite only this player's four frames. A boundary flood fill keeps the
 // white in eyes, sleeves and highlights; it runs just once per opponent.
 const masks = new Map();
+export function parts(id) {
+  if (!masks.has(id)) masks.set(id, silhouette(id));
+  return masks.get(id);
+}
 async function silhouette(id) {
   const sprite = new Image();
   sprite.src = "opponents" + (id < 4 ? 1 : 2) + ".webp";
@@ -176,9 +178,16 @@ async function silhouette(id) {
       if (i >= w) visit(i - w);
       if (i < w * w - w) visit(i + w);
     }
-    for (let i = 0; i < data.length; i += 4)
-      data[i] = data[i + 1] = data[i + 2] = 255;
+
     ctx.putImageData(img, 0, y * w);
   }
-  return canvas.toDataURL();
+  const mask = document.createElement("canvas");
+  mask.width = w;
+  mask.height = w * 4;
+  const alpha = mask.getContext("2d");
+  alpha.drawImage(canvas, 0, 0);
+  alpha.globalCompositeOperation = "source-in";
+  alpha.fillStyle = "white";
+  alpha.fillRect(0, 0, w, w * 4);
+  return { canvas, mask: mask.toDataURL() };
 }

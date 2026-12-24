@@ -3893,232 +3893,87 @@ var RecordFormatType;
   RecordFormatType2[RecordFormatType2["USEN"] = 6] = "USEN";
 })(RecordFormatType || (RecordFormatType = {}));
 
-// app/search.js
-var Search = class {
-  stop() {
-    this.worker?.terminate();
-    this.worker = null;
-    clearTimeout(this.timer);
+// app/judgment.js
+var spread = 2;
+var k = 600;
+var questionable = 5;
+var bad = 12;
+var near = 1;
+var gap = 5;
+var expected = (score) => 100 / (1 + Math.exp(-score / k));
+var mate = (r) => r?.unit === "mate" || r?.unit === "end";
+var settled = (r) => r?.unit === "end" || r?.stable && r.depth >= 12 && !r.bound && !!r.pv?.[0];
+var complete = (r) => r?.score != null && Number.isFinite(r.score) && (r.unit === "cp" || mate(r));
+function recapture(moves, p) {
+  if (p < 2) return false;
+  const previous = moves[p - 2], to = moves[p - 1].slice(2, 4);
+  if (previous[1] === "*" || previous.slice(2, 4) !== to) return false;
+  for (let j = p - 3; j >= 0; j--) {
+    if (moves[j].slice(2, 4) === to) return true;
+    if (moves[j].slice(0, 2) === to) return false;
   }
-  run(position, options2, done, progress, fail, limit = 1e4) {
-    this.stop();
-    const worker = this.worker = new Worker("./engine.js");
-    worker.postMessage({ init: true, book: options2.book });
-    let results = [];
-    const finish2 = (move) => {
-      this.stop();
-      if (!move && !results[0]) return fail();
-      done(results.filter(Boolean), move || results[0].pv[0]);
-    };
-    worker.onerror = () => {
-      if (worker !== this.worker) return;
-      this.stop();
-      fail();
-    };
-    const started = performance.now();
-    this.timer = setTimeout(worker.onerror, limit);
-    worker.onmessage = ({ data }) => {
-      if (worker !== this.worker) return;
-      if (data.startsWith("error")) return worker.onerror();
-      if (data === "readyok") {
-        clearTimeout(this.timer);
-        this.timer = setTimeout(
-          () => finish2(),
-          Math.max(1, limit - performance.now() + started)
-        );
-        worker.postMessage([
-          "setoption name MultiPV value " + options2.count,
-          position,
-          "go " + options2.go
-        ]);
-        return;
-      }
-      if (data.startsWith("bestmove")) return finish2(data.split(" ")[1]);
-      const match = data.match(
-        /depth (\d+).*?multipv (\d+) score (cp|mate) ([-+]?\d+|[-+]) .*?pv (.+)/
-      );
-      if (!match) return;
-      const [, depth, rank, unit, raw, line] = match;
-      const score = Number(raw) || (raw === "-" ? -1 : raw === "+" ? 1 : 0);
-      const item = {
-        bound: data.includes("bound"),
-        depth: +depth,
-        unit,
-        score,
-        pv: line.trim().split(/\s+/).slice(0, 16)
-      };
-      if (!results[rank - 1] || !data.includes("bound"))
-        results[rank - 1] = item;
-      progress?.(results.filter(Boolean));
-    };
-  }
-};
-var levels = [
-  "3\u7D1A",
-  "2\u7D1A",
-  "1\u7D1A",
-  "\u521D\u6BB5",
-  "\u4E8C\u6BB5",
-  "\u4E09\u6BB5",
-  "\u56DB\u6BB5",
-  "\u4E94\u6BB5",
-  "\u516D\u6BB5"
-];
-function opponent(level) {
-  const nodes = [100, 250, 550, 1200, 3e3, 8e3, 24e3, 9e4, 0][level];
-  return {
-    count: level < 4 ? 4 : 1,
-    go: "btime 180000 wtime 180000 byoyomi 1000" + (nodes ? " nodes " + nodes : "")
+  return "acgi".includes(to[1]) || /^[28][bh]$/.test(to);
+}
+function judge(g, p) {
+  if (p < 1 || p > g.moves.length || p % 2 !== (g.side === "black" ? 1 : 0))
+    return;
+  const sign = g.side === "black" ? 1 : -1;
+  const move = g.moves[p - 1], before = g.scores[p - 1], after = g.scores[p];
+  const result = {
+    matched: before?.pv?.[0] === move,
+    pending: true,
+    label: ""
   };
+  if (!complete(before) || before.unit === "end") return result;
+  const lines2 = before.lines?.length ? before.lines : [before];
+  const same = lines2.find((r) => r.pv?.[0] === move);
+  const played = after?.unit === "end" ? after : same || after;
+  if (!complete(played)) return result;
+  const valid = lines2.every(
+    (r) => complete(r) && !r.bound && r.depth === before.depth && r.pv?.[0]
+  ) && new Set(lines2.map((r) => r.pv[0])).size === lines2.length;
+  const withinDepth = Math.abs(before.depth - after?.depth) <= 6;
+  const comparable = played === same || settled(after) && (after.unit === "end" || withinDepth);
+  let ready = valid && settled(before) && comparable;
+  const points = (r) => expected(sign * r.score);
+  let candidate = "";
+  if (mate(before) || mate(played)) {
+    const from = mate(before) ? Math.sign(sign * before.score) : 0;
+    const to = mate(played) ? Math.sign(sign * played.score) : 0;
+    if (from < to || mate(before) && !from || mate(played) && !to)
+      return result;
+    result.loss = from > to ? 100 : 0;
+    if (from > to) {
+      candidate = "\u60AA\u624B";
+      result.reason = to === -1 ? "\u8A70\u307F\u3092\u8A31\u3057\u305F" : "\u8A70\u307F\u3092\u9003\u3057\u305F";
+    }
+  } else {
+    const delta = result.loss = points(before) - points(played);
+    if (delta < -3) return result;
+    if (!same && valid && withinDepth && delta >= bad + 2 * spread + near && [before, after].every(
+      (r) => r.scoreStable && !r.bound && r.depth >= 14 && r.pv?.[0]
+    ))
+      ready = true;
+    const second = lines2[1];
+    const lead = second?.unit === "cp" ? points(before) - points(second) : 0;
+    result.borderline = [questionable, bad].some((x) => Math.abs(x - delta) <= near) || !!second && Math.abs(lead - gap) <= near && delta <= near;
+    if (delta >= bad) candidate = "\u60AA\u624B";
+    else if (delta >= questionable) candidate = "\u7591\u554F\u624B";
+    else if (Math.abs(delta) <= near && second && lead >= gap && !recapture(g.moves, p))
+      candidate = "\u597D\u624B";
+  }
+  result.pending = !ready;
+  result.candidate = candidate;
+  if (ready) result.label = candidate;
+  return result;
 }
-function choose(rows, best, level) {
-  if (level >= 4 || rows.length < 2 || rows[0].unit === "mate") return best;
-  const choices = rows.filter(
-    (r) => r.unit === "cp" && r.score >= rows[0].score - [320, 210, 120, 60][level]
-  );
-  if (!choices.length || Math.random() < [0.3, 0.45, 0.6, 0.8][level])
-    return best;
-  return choices[Math.floor(Math.random() * choices.length)].pv[0];
-}
-
-// app/analysis.js
-var value = (r) => r.unit === "cp" ? r.score : Math.sign(r.score) * 1e5;
-function loss(g, ply) {
-  if (!ply || ply % 2 !== (g.side === "black" ? 1 : 0)) return;
-  const a = g.scores[ply - 1], b = g.scores[ply];
-  if (a && b) return (value(a) - value(b)) * (g.side === "black" ? 1 : -1);
-}
-function grade(g, ply) {
-  const delta = loss(g, ply);
-  if (delta == null) return "";
-  if (g.scores[ply - 1]?.pv?.[0] === g.moves[ply - 1]) return "\u6700\u5584\u624B";
-  if (delta >= 300) return "\u60AA\u624B";
-  if (delta >= 120) return "\u7591\u554F\u624B";
-  if (delta >= -80 && delta <= 40) return "\u597D\u624B";
-  return "";
-}
+var grade = (g, p) => judge(g, p)?.label || "";
 function mistakes(g) {
   const points = [];
   for (let p = 1; p <= g.moves.length; p++)
     if (grade(g, p) === "\u60AA\u624B") points.push(p - 1);
   return points;
 }
-var Stability = class {
-  samples = [];
-  accept(rows, count = 3) {
-    const first = rows[0];
-    if (rows.length !== count || first.depth < 12 || rows.some((r) => r.depth !== first.depth || r.bound || !r.pv[0]))
-      return false;
-    const signature = first.unit + ":" + first.pv[0] + ":" + rows.map((r) => r.pv[0]).sort().join();
-    const last = this.samples.at(-1);
-    if (last?.depth === first.depth) return false;
-    if (!last || last.depth + 1 !== first.depth || last.signature !== signature)
-      this.samples = [];
-    this.samples.push({ signature, depth: first.depth, score: first.score });
-    this.samples = this.samples.slice(-3);
-    const vals = this.samples.map((r) => r.score);
-    return vals.length === 3 && (first.unit === "cp" ? Math.max(...vals) - Math.min(...vals) <= 9 : vals.every((v) => v === first.score));
-  }
-};
-var Analyst = class {
-  constructor(game2, onUpdate, options2 = {}) {
-    this.g = game2;
-    this.update = onUpdate;
-    this.runners = [new Search(), new Search()];
-    this.jobs = [null, null];
-    this.attempts = /* @__PURE__ */ new Map();
-    this.count = options2.count || (() => 3);
-    this.paused = true;
-  }
-  stop(i) {
-    this.runners[i].stop();
-    this.jobs[i] = null;
-  }
-  pause() {
-    this.paused = true;
-    this.stop(0);
-    this.stop(1);
-  }
-  focus(ply, replay) {
-    if (this.ply !== ply || this.replay !== replay) this.stop(0);
-    this.ply = ply;
-    this.replay = replay;
-    this.paused = false;
-    if (this.jobs[1]?.ply === ply) this.stop(1);
-    this.schedule();
-  }
-  schedule() {
-    if (this.paused) return;
-    const { g, ply, replay } = this;
-    const urgent = new Set(g.marks);
-    for (const p of mistakes(g)) {
-      urgent.add(p);
-      urgent.add(p + 1);
-    }
-    const seconds = (p) => urgent.has(p) || replay && p === ply ? 30 : 5;
-    const needed = (p) => !g.scores[p]?.stable && g.scores[p]?.unit !== "end" && (this.attempts.get(p) || 0) < seconds(p);
-    if (ply >= 0 && !this.jobs[0] && needed(ply))
-      this.start(0, ply, seconds(ply));
-    if (this.jobs[1]) return;
-    const priority = /* @__PURE__ */ new Map();
-    for (let p = 1; p <= g.moves.length; p++) {
-      const delta = loss(g, p);
-      if (delta > 0) {
-        priority.set(p - 1, delta);
-        priority.set(p, delta);
-      }
-    }
-    const pending = Array.from({ length: g.moves.length + 1 }, (_, p) => p).filter(
-      (p) => p !== ply && needed(p) && (replay || urgent.has(p) || !g.scores[p])
-    ).sort(
-      (a, b) => (priority.get(b) || 0) - (priority.get(a) || 0) || Number(urgent.has(b)) - Number(urgent.has(a)) || a - b
-    );
-    if (pending.length) this.start(1, pending[0], seconds(pending[0]));
-  }
-  start(slot, ply, seconds) {
-    const g = this.g, runner = this.runners[slot], test = new Stability();
-    const job = this.jobs[slot] = { ply, seconds };
-    const count = this.count(ply, g);
-    const position = "position startpos" + (ply ? " moves " + g.moves.slice(0, ply).join(" ") : "");
-    const finish2 = (rows = [], stable = false) => {
-      if (this.jobs[slot] !== job) return;
-      this.stop(slot);
-      this.attempts.set(ply, seconds);
-      record2(rows, stable);
-      this.schedule();
-      this.update(ply, true);
-    };
-    function record2(rows, stable = false) {
-      const lines2 = rows.filter((r) => !r.bound).map((r) => ({
-        depth: r.depth,
-        unit: r.unit,
-        score: r.score * (ply % 2 ? -1 : 1),
-        pv: r.pv.slice(0, 8)
-      }));
-      if (!lines2.length || rows[0].bound) return;
-      const old = g.scores[ply];
-      if (old?.depth > lines2[0].depth && !stable && old.lines?.length) return;
-      g.scores[ply] = { ...lines2[0], lines: lines2, stable };
-    }
-    if (!count) {
-      queueMicrotask(() => finish2());
-      return;
-    }
-    runner.run(
-      position,
-      { count, go: "movetime " + (seconds * 1e3 - 80) },
-      (rows) => finish2(rows),
-      (rows) => {
-        if (this.jobs[slot] !== job) return;
-        if (test.accept(rows, count)) return finish2(rows, true);
-        record2(rows);
-        this.update(ply, false);
-      },
-      () => finish2(),
-      seconds * 1e3
-    );
-  }
-};
 
 // app/codec.js
 var drops = "PLNSGBR";
@@ -4157,7 +4012,7 @@ function summary(g) {
   };
 }
 function pack(g) {
-  const { moves, marks, scores, drafts, ...meta } = g;
+  const { moves, marks, scores, drafts, budgets, ...meta } = g;
   const words = [];
   for (let ply = 0; ply <= moves.length; ply++) {
     const s = scores[ply];
@@ -4169,8 +4024,8 @@ function pack(g) {
       words.push(s.score > 0 ? 100 : 101);
       continue;
     }
-    const lines2 = s.lines?.length ? s.lines : [s];
-    words.push(lines2.length + (s.stable ? 8 : 0));
+    const lines2 = [s, ...s.lines?.slice(1) || []];
+    words.push(lines2.length + (s.stable ? 8 : 0) + (s.scoreStable ? 16 : 0));
     for (const l of lines2) {
       const pv = (l.pv || []).slice(0, 8);
       words.push(
@@ -4184,6 +4039,7 @@ function pack(g) {
   return {
     ...meta,
     version: 2,
+    budgets: Uint8Array.from(budgets || []),
     moves: Uint16Array.from(moves, encodeMove),
     marks: new Uint32Array(marks),
     analysis: new Uint16Array(words)
@@ -4191,7 +4047,7 @@ function pack(g) {
 }
 function unpack(raw) {
   if (!raw || raw.version !== 2) return normalize(raw);
-  const { version, analysis: a, moves, marks, ...meta } = raw;
+  const { version, analysis: a, moves, marks, budgets, ...meta } = raw;
   const scores = {};
   let at = 0;
   for (let p = 0; p <= moves.length; p++) {
@@ -4213,10 +4069,12 @@ function unpack(raw) {
       lines2.push({ depth: h >> 5, unit: h & 16 ? "mate" : "cp", score, pv });
     }
     scores[p] = { ...lines2[0], lines: lines2, stable: !!(flag & 8) };
+    if (flag & 16) scores[p].scoreStable = true;
   }
   return {
     ...meta,
     scores,
+    budgets: Array.from(budgets || []),
     marks: Array.from(marks),
     moves: Array.from(moves, decodeMove)
   };
@@ -4362,6 +4220,94 @@ function strategyMove(id, sfen) {
   return tables.get(id).get(sfen);
 }
 
+// app/search.js
+var Search = class {
+  stop() {
+    this.worker?.terminate();
+    this.worker = null;
+    clearTimeout(this.timer);
+  }
+  run(position, options2, done, progress, fail, limit = 1e4) {
+    this.stop();
+    const worker = this.worker = new Worker("./engine.js");
+    worker.postMessage({ init: true, book: options2.book });
+    let results = [];
+    const finish2 = (move) => {
+      this.stop();
+      if (!move && !results[0]) return fail();
+      done(results.filter(Boolean), move || results[0].pv[0]);
+    };
+    worker.onerror = () => {
+      if (worker !== this.worker) return;
+      this.stop();
+      fail();
+    };
+    const started = performance.now();
+    this.timer = setTimeout(worker.onerror, limit);
+    worker.onmessage = ({ data }) => {
+      if (worker !== this.worker) return;
+      if (data.startsWith("error")) return worker.onerror();
+      if (data === "readyok") {
+        clearTimeout(this.timer);
+        this.timer = setTimeout(
+          () => finish2(),
+          Math.max(1, limit - performance.now() + started)
+        );
+        worker.postMessage([
+          "setoption name MultiPV value " + options2.count,
+          position,
+          "go " + options2.go
+        ]);
+        return;
+      }
+      if (data.startsWith("bestmove")) return finish2(data.split(" ")[1]);
+      const match = data.match(
+        /depth (\d+).*?multipv (\d+) score (cp|mate) ([-+]?\d+|[-+]) .*?pv (.+)/
+      );
+      if (!match) return;
+      const [, depth, rank, unit, raw, line] = match;
+      const score = Number(raw) || (raw === "-" ? -1 : raw === "+" ? 1 : 0);
+      const item = {
+        bound: data.includes("bound"),
+        depth: +depth,
+        unit,
+        score,
+        pv: line.trim().split(/\s+/).slice(0, 16)
+      };
+      if (!results[rank - 1] || !data.includes("bound"))
+        results[rank - 1] = item;
+      progress?.(results.filter(Boolean));
+    };
+  }
+};
+var levels = [
+  "3\u7D1A",
+  "2\u7D1A",
+  "1\u7D1A",
+  "\u521D\u6BB5",
+  "\u4E8C\u6BB5",
+  "\u4E09\u6BB5",
+  "\u56DB\u6BB5",
+  "\u4E94\u6BB5",
+  "\u516D\u6BB5"
+];
+function opponent(level) {
+  const nodes = [100, 250, 550, 1200, 3e3, 8e3, 24e3, 9e4, 0][level];
+  return {
+    count: level < 4 ? 4 : 1,
+    go: "btime 180000 wtime 180000 byoyomi 1000" + (nodes ? " nodes " + nodes : "")
+  };
+}
+function choose(rows, best, level) {
+  if (level >= 4 || rows.length < 2 || rows[0].unit === "mate") return best;
+  const choices = rows.filter(
+    (r) => r.unit === "cp" && r.score >= rows[0].score - [320, 210, 120, 60][level]
+  );
+  if (!choices.length || Math.random() < [0.3, 0.45, 0.6, 0.8][level])
+    return best;
+  return choices[Math.floor(Math.random() * choices.length)].pv[0];
+}
+
 // app/storage.js
 var key = "jyuku:playing";
 var restore = () => normalize(JSON.parse(localStorage.getItem(key) || "null"));
@@ -4369,10 +4315,10 @@ function snapshot(game2) {
   localStorage.setItem(key, JSON.stringify(game2));
 }
 var db = new Promise((resolve, reject) => {
-  const request = indexedDB.open("shogi-jyuku", 2);
+  const request = indexedDB.open("shogi-jyuku", 3);
   request.onupgradeneeded = ({ oldVersion }) => {
     const database = request.result;
-    const index2 = database.createObjectStore("summary", { keyPath: "id" });
+    const index2 = oldVersion >= 2 ? request.transaction.objectStore("summary") : database.createObjectStore("summary", { keyPath: "id" });
     if (!oldVersion) database.createObjectStore("history", { keyPath: "id" });
     else {
       const cursor = request.transaction.objectStore("history").openCursor();
@@ -4414,6 +4360,147 @@ async function read(store, id) {
 var loadGame = async (id) => unpack(await read("history", id));
 var list = async () => (await read("summary")).sort((a, b) => b.finished - a.finished);
 
+// app/analysis.js
+var value = (r) => r.unit === "cp" ? r.score : Math.sign(r.score) * 1e5;
+var Stability = class {
+  samples = [];
+  probabilities = [];
+  scoreStable(row) {
+    const values = this.probabilities;
+    return values.length === 3 && values[2].depth === row.depth && values[2].score === row.score && Math.max(...values.map((r) => r.p)) - Math.min(...values.map((r) => r.p)) <= spread;
+  }
+  accept(rows, count = 3) {
+    const first = rows[0];
+    if (rows.length !== count || first.depth < 12 || rows.some((r) => r.depth !== first.depth || r.bound || !r.pv[0]))
+      return false;
+    if (new Set(rows.map((r) => r.pv[0])).size !== count) return false;
+    const prev = this.probabilities.at(-1);
+    if (first.unit !== "cp") this.probabilities = [];
+    else if (prev?.depth !== first.depth) {
+      if (prev?.depth + 1 !== first.depth) this.probabilities = [];
+      this.probabilities.push({
+        depth: first.depth,
+        score: first.score,
+        p: expected(first.score)
+      });
+      this.probabilities = this.probabilities.slice(-3);
+    }
+    const signature = first.unit + ":" + first.pv[0] + ":" + rows.map((r) => r.pv[0]).sort().join();
+    const last = this.samples.at(-1);
+    if (last?.depth === first.depth) return false;
+    if (!last || last.depth + 1 !== first.depth || last.signature !== signature)
+      this.samples = [];
+    this.samples.push({ signature, depth: first.depth, score: first.score });
+    this.samples = this.samples.slice(-3);
+    const vals = this.samples.map((r) => r.score);
+    return vals.length === 3 && (first.unit === "cp" ? Math.max(...vals) - Math.min(...vals) <= 9 : vals.every((v) => v === first.score));
+  }
+};
+var Analyst = class {
+  constructor(game2, onUpdate, options2 = {}) {
+    this.g = game2;
+    this.update = onUpdate;
+    this.runners = [new Search(), new Search()];
+    this.jobs = [null, null];
+    this.attempts = /* @__PURE__ */ new Map();
+    game2.budgets ??= [];
+    this.count = options2.count || (() => 3);
+    this.paused = true;
+  }
+  stop(i) {
+    this.runners[i].stop();
+    this.jobs[i] = null;
+  }
+  pause() {
+    this.paused = true;
+    this.stop(0);
+    this.stop(1);
+  }
+  focus(ply, replay) {
+    if (this.ply !== ply || this.replay !== replay) this.stop(0);
+    this.ply = ply;
+    this.replay = replay;
+    this.paused = false;
+    if (this.jobs[1]?.ply === ply) this.stop(1);
+    this.schedule();
+  }
+  schedule() {
+    if (this.paused) return;
+    const { g, ply, replay } = this;
+    const priority = /* @__PURE__ */ new Map(), urgent = new Set(g.marks), recheck = /* @__PURE__ */ new Set();
+    for (let p = 1; p <= g.moves.length; p++) {
+      const j = judge(g, p);
+      if (!j) continue;
+      const important = j.candidate === "\u60AA\u624B" || j.candidate === "\u597D\u624B" || j.borderline;
+      for (const i of [p - 1, p]) {
+        if (important || j.pending && g.scores[i]) urgent.add(i);
+        if (j.pending && g.scores[p - 1]?.stable && g.scores[p]?.stable)
+          recheck.add(i);
+        priority.set(i, Math.max(priority.get(i) || 0, j.loss || 0));
+      }
+    }
+    const seconds = (p) => urgent.has(p) || replay && p === ply ? 30 : 5;
+    const needed = (p) => (!g.scores[p]?.stable || recheck.has(p)) && g.scores[p]?.unit !== "end" && Math.max(this.attempts.get(p) || 0, g.budgets[p] || 0) < seconds(p);
+    if (ply >= 0 && !this.jobs[0] && needed(ply))
+      this.start(0, ply, seconds(ply));
+    if (this.jobs[1]) return;
+    const pending = Array.from({ length: g.moves.length + 1 }, (_, p) => p).filter(
+      (p) => p !== ply && needed(p) && (replay || urgent.has(p) || !g.scores[p])
+    ).sort(
+      (a, b) => (priority.get(b) || 0) - (priority.get(a) || 0) || Number(urgent.has(b)) - Number(urgent.has(a)) || a - b
+    );
+    if (pending.length) this.start(1, pending[0], seconds(pending[0]));
+  }
+  start(slot, ply, seconds) {
+    const g = this.g, runner = this.runners[slot], test = new Stability();
+    const job = this.jobs[slot] = { ply, seconds };
+    const count = this.count(ply, g);
+    const position = "position startpos" + (ply ? " moves " + g.moves.slice(0, ply).join(" ") : "");
+    const finish2 = (rows = [], stable = false) => {
+      if (this.jobs[slot] !== job) return;
+      this.stop(slot);
+      this.attempts.set(ply, seconds);
+      record2(rows, stable);
+      if (rows.length && g.scores[ply]) g.budgets[ply] = seconds;
+      this.schedule();
+      this.update(ply, true);
+    };
+    function record2(rows, stable = false) {
+      if (!rows.length || rows[0].bound) return;
+      const lines2 = rows.filter((r) => !r.bound && r.depth === rows[0].depth && r.pv[0]).map((r) => ({
+        depth: r.depth,
+        unit: r.unit,
+        score: r.score * (ply % 2 ? -1 : 1),
+        pv: r.pv.slice(0, 8)
+      }));
+      if (!lines2.length) return;
+      const old = g.scores[ply];
+      if (!stable && (old?.stable || old?.lines?.length && (old.depth > lines2[0].depth || old.lines.length === count && lines2.length !== count)))
+        return;
+      g.scores[ply] = { ...lines2[0], lines: lines2, stable };
+      if (lines2.length === count && test.scoreStable(rows[0]))
+        g.scores[ply].scoreStable = true;
+    }
+    if (!count) {
+      queueMicrotask(() => finish2());
+      return;
+    }
+    runner.run(
+      position,
+      { count, go: "movetime " + (seconds * 1e3 - 80) },
+      (rows) => finish2(rows),
+      (rows) => {
+        if (this.jobs[slot] !== job) return;
+        if (test.accept(rows, count)) return finish2(rows, true);
+        record2(rows);
+        this.update(ply, false);
+      },
+      () => finish2(),
+      seconds * 1e3
+    );
+  }
+};
+
 // app/rivals.js
 var rivals = [
   ["\u6FAA", "\u632F\u308A\u98DB\u8ECA\u30D0\u30E9\u30F3\u30B9\u6D3E", "fourth"],
@@ -4426,7 +4513,7 @@ var rivals = [
   ["\u60A0", "\u30AA\u30FC\u30EB\u30E9\u30A6\u30F3\u30C0\u30FC", null]
 ];
 function opening(id) {
-  const choices = Object.keys(strategies).filter((k) => k !== "surprise");
+  const choices = Object.keys(strategies).filter((k2) => k2 !== "surprise");
   return rivals[id][2] || choices[Math.floor(Math.random() * choices.length)];
 }
 var fabrics = [
@@ -4459,7 +4546,7 @@ function haori(id, n) {
     const edge = length - 6;
     return '<g transform="translate(' + x + " 0) scale(" + (mirror ? -1 : 1) + ' 1)"><path fill="' + cloth + '" stroke="#211f28" stroke-width=".45" d="M-16 68 Q-20 71 -34 76 Q-42 79 -47 101 H-' + edge + ' L-13 84Z"/><path d="M-16 69 Q-19 82 -' + length + ' 101" fill="none" stroke="' + gold + '" stroke-width="' + (1 + dx * 0.4) + '"/>' + (n > 2 ? '<path d="M-20 72 Q-23 86 -' + (length + 4) + ' 101" fill="none" stroke="' + gold + '" stroke-width=".55"/>' : "") + (n > 4 ? '<path d="M-44 96 L-33 85 -22 96 -33 107 Z M-41 96 L-33 88 -25 96 -33 104 Z" fill="none" stroke="' + gold + '" stroke-width=".65"/>' : "") + (dx === 2 ? '<circle cx="-31" cy="83" r="2.6" fill="' + gold + '"/>' : "") + "</g>";
   }).join("");
-  return '<svg viewBox="0 0 100 100" aria-hidden="true">' + sides + '<path d="M' + (x - 17) + " 88 Q" + x + " 96 " + (x + 17) + ' 88" stroke="' + gold + '" fill="none" stroke-width="1.25"/><circle cx="' + x + '" cy="92" r="' + (1.5 + n / 5) + '" fill="' + gold + '"/></svg>';
+  return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" aria-hidden="true">' + sides + '<path d="M' + (x - 17) + " 88 Q" + x + " 96 " + (x + 17) + ' 88" stroke="' + gold + '" fill="none" stroke-width="1.25"/><circle cx="' + x + '" cy="92" r="' + (1.5 + n / 5) + '" fill="' + gold + '"/></svg>';
 }
 function dress(target, id, rank) {
   if (!rivals[id]) {
@@ -4472,12 +4559,15 @@ function dress(target, id, rank) {
   portrait.setAttribute("aria-hidden", "true");
   portrait.innerHTML = haori(id, rank);
   target.replaceChildren(portrait);
-  if (!masks.has(id)) masks.set(id, silhouette(id));
-  masks.get(id).then((src) => {
+  parts(id).then(({ mask: src }) => {
     portrait.style.setProperty("--mask", "url(" + src + ")");
   }).catch(() => masks.delete(id));
 }
 var masks = /* @__PURE__ */ new Map();
+function parts(id) {
+  if (!masks.has(id)) masks.set(id, silhouette(id));
+  return masks.get(id);
+}
 async function silhouette(id) {
   const sprite = new Image();
   sprite.src = "opponents" + (id < 4 ? 1 : 2) + ".webp";
@@ -4507,10 +4597,10 @@ async function silhouette(id) {
     );
     const img = ctx.getImageData(0, y * w, w, w), data = img.data;
     const queue = [];
-    for (let k = 0; k < w; k++) {
-      visit(k);
-      visit(w * k);
-      visit(w * k + w - 1);
+    for (let k2 = 0; k2 < w; k2++) {
+      visit(k2);
+      visit(w * k2);
+      visit(w * k2 + w - 1);
     }
     while (queue.length) {
       const i = queue.pop();
@@ -4519,11 +4609,514 @@ async function silhouette(id) {
       if (i >= w) visit(i - w);
       if (i < w * w - w) visit(i + w);
     }
-    for (let i = 0; i < data.length; i += 4)
-      data[i] = data[i + 1] = data[i + 2] = 255;
     ctx.putImageData(img, 0, y * w);
   }
-  return canvas.toDataURL();
+  const mask = document.createElement("canvas");
+  mask.width = w;
+  mask.height = w * 4;
+  const alpha = mask.getContext("2d");
+  alpha.drawImage(canvas, 0, 0);
+  alpha.globalCompositeOperation = "source-in";
+  alpha.fillStyle = "white";
+  alpha.fillRect(0, 0, w, w * 4);
+  return { canvas, mask: mask.toDataURL() };
+}
+
+// app/puppet.js
+var anatomy = [
+  {
+    cx: 167,
+    eye: 117,
+    lip: 161,
+    head: "M0 0H312V199H204L190 184Q167 204 144 184L130 198H0Z",
+    lock: "M80 118L100 119 100 170 80 170Z",
+    pivot: [90, 118]
+  },
+  {
+    cx: 159,
+    eye: 109,
+    lip: 157,
+    head: "M0 0H312V171H198L184 177Q159 207 135 178L120 171H0Z",
+    lock: "M36 36L83 26 70 68 55 79 35 87Z",
+    pivot: [70, 48]
+  },
+  {
+    cx: 156,
+    eye: 116,
+    lip: 161,
+    head: "M0 0H312V136L260 182 227 151 185 178Q157 208 129 178L94 148 73 132H0Z",
+    lock: "M225 110L236 113 239 173 224 173Z",
+    pivot: [230, 110]
+  }
+];
+var rad = Math.PI / 180;
+function shape(c, d, color, stroke, width = 1) {
+  const p = new Path2D(d);
+  if (color) {
+    c.fillStyle = color;
+    c.fill(p);
+  }
+  if (stroke) {
+    c.strokeStyle = stroke;
+    c.lineWidth = width;
+    c.stroke(p);
+  }
+}
+function rotate2(c, x, y, deg) {
+  c.translate(x, y);
+  c.rotate(deg * rad);
+  c.translate(-x, -y);
+}
+function arm(c, m, level) {
+  if (m.fist < 0.01) return;
+  c.save();
+  const x = 55 + 19 * m.grimace, y = 326 - m.fist * (165 - 46 * m.grimace);
+  c.translate(x, y);
+  c.rotate((-13 + 23 * m.grimace + 9 * (1 - m.fist)) * rad);
+  const ink = "#733c36", skin = "#ffdfc7";
+  shape(c, "M-15 12L-18 70H31L15 8Z", skin, ink, 1.6);
+  shape(c, "M-16 11L-17 32 15 37 16 9Z", "#e9ac90");
+  shape(c, "M-23 33Q4 39 26 30L45 165H-47Z", "#fff3db", "#402835", 1.8);
+  shape(
+    c,
+    "M-31 40Q0 54 34 36L61 166H-66L-45 98Z",
+    fabrics[level],
+    "#262334",
+    2
+  );
+  shape(c, "M-32 48Q0 60 35 44M-33 54Q1 67 36 50", null, seams[level], 2.4);
+  shape(c, "M-31 59L-5 96 -19 89 -40 152Z", "#17152966");
+  c.translate(0, 10 - 9 * m.fist);
+  shape(
+    c,
+    "M-22 -12Q-28 -7 -21 8L-14 22Q-2 28 14 21L23 7Q29 -8 18 -17Z",
+    skin,
+    ink,
+    1.5
+  );
+  for (let i = 0; i < 4; i++) {
+    c.save();
+    c.translate(-20 + 11 * i, [0, -5, -6, -3][i]);
+    c.rotate((i - 2) * 0.07);
+    shape(
+      c,
+      "M-4 -10Q-4 -19 4 -18Q10 -18 10 -11L10 0Q10 7 2 6Q-5 6 -4 0Z",
+      skin,
+      ink,
+      1.35
+    );
+    shape(c, "M-3 -2Q3 0 9 -3L9 0Q6 7 -2 4Z", "#edb496");
+    c.restore();
+  }
+  shape(
+    c,
+    "M19 16Q28 11 25 3L16 -10Q11 -15 7 -10L-5 -2Q-8 3 -1 5Q5 6 11 1L13 9",
+    skin,
+    ink,
+    1.6
+  );
+  shape(c, "M-5 -1L1 -4Q5 -3 2 2", "#ffede3", "#cf917d", 0.8);
+  c.restore();
+}
+function face(c, img, a, m, blink2) {
+  const { cx: x, eye: y, lip } = a;
+  function patch(row, left, top, w, h, amount, dy = 0, scale = 1) {
+    if (amount <= 1e-3) return;
+    c.save();
+    c.globalAlpha = Math.min(1, amount);
+    c.drawImage(
+      img,
+      left,
+      row * 312 + top,
+      w,
+      h,
+      left,
+      top + dy + h * (1 - scale) / 2,
+      w,
+      h * scale
+    );
+    c.restore();
+  }
+  const lid = Math.max(blink2, m.lid);
+  for (const side2 of [-1, 1]) {
+    const mid = x + side2 * 28;
+    const left = mid - 20;
+    if (lid > 0.79) {
+      patch(1, left, y - 15, 40, 31, 1);
+    } else {
+      const height = 1 - lid * 0.64;
+      if (lid > 0) patch(1, left, y - 14, 40, 28, 1);
+      const row = m.surprise > 0.45 ? 2 : m.smile > 0.63 ? 3 : 0;
+      patch(row, left, y - 14, 40, 28, 1, lid * 1.4, height);
+      c.save();
+      rotate2(
+        c,
+        mid - side2 * 12,
+        y - 17,
+        side2 * (m.worry * 13 - m.surprise * 3)
+      );
+      patch(2, left, y - 25, 40, 13, m.surprise, m.brow);
+      patch(0, left, y - 24, 40, 14, m.worry, m.brow - 3 * m.worry);
+      c.restore();
+    }
+    if (m.tears > 0.01) {
+      c.save();
+      c.globalAlpha = m.tears;
+      c.translate(mid, y + 6);
+      c.scale(side2, 1);
+      shape(c, "M-9 0Q1 3 14 -1Q13 6 4 4Z", "#c6eeffda", "#effcff");
+      shape(c, "M12 3Q8 12 13 11Q17 10 12 3Z", "#9dd7ee", "#fff");
+      c.restore();
+    }
+  }
+  const speaking = m.surprise > 0.42;
+  if (speaking) patch(2, x - 23, lip - 10, 46, 22, 1);
+  else if (m.smile > 0.2)
+    patch(3, x - 24, lip - 10, 48, 22, Math.min(1, m.smile * 1.8));
+  if (speaking) return;
+  if (m.worry > 0.05 || m.smirk > 0.05 || m.grimace > 0.05 || m.jaw > 0.05) {
+    c.save();
+    c.translate(x, lip);
+    c.globalAlpha = Math.min(
+      1,
+      Math.max(m.worry, m.smirk, m.grimace, m.jaw * 2)
+    );
+    const ink = "#803c38";
+    c.drawImage(img, x - 18, lip - 8, 35, 4, -18, -4, 35, 10);
+    if (m.grimace > 0.2) {
+      shape(
+        c,
+        "M-16 4Q-11 -5 0 -4Q12 -5 17 4Q10 1 0 2Q-10 1 -16 4Z",
+        "#fff8ed",
+        ink,
+        1.35
+      );
+      shape(c, "M-12 0Q0 -2 13 0", null, "#b9988b");
+    } else if (m.jaw > 0.05 && m.smile > 0.5) {
+      shape(
+        c,
+        "M-19 -2Q0 3 19 -2Q0 " + (10 + 16 * m.jaw) + " -19 -2",
+        "#8f383c",
+        ink
+      );
+      shape(c, "M-17 -1Q0 2 17 -1Q0 8 -17 -1", "#fff9f1");
+    } else if (m.jaw > 0.05) {
+      shape(c, "M-6 0Q-1 -3 6 0Q1 5 -6 0", "#994643", ink);
+    } else if (m.smirk > 0.05) {
+      shape(c, "M-10 0Q6 4 17 -5", null, ink, 1.25);
+    } else {
+      shape(c, "M-15 0 Q0 -3 15 0", null, "#ffdfcb", 5);
+      shape(c, "M-13 1Q0 -2 13 1", null, ink, 1.25);
+    }
+    c.restore();
+  }
+}
+async function model(id, rank) {
+  const cloth = new Image();
+  cloth.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(
+    haori(id, rank).replace("<svg ", '<svg width="624" height="624" ')
+  );
+  const [{ canvas: img }] = await Promise.all([parts(id), cloth.decode()]);
+  const a = anatomy[id], x = a.cx;
+  const head = new Path2D(a.head), lock = new Path2D(a.lock);
+  const body = new Path2D("M0 0H312V312H0Z " + a.head);
+  const skin = id === 1 ? "#ffdfc6" : "#ffe4d8";
+  const layer = document.createElement("canvas");
+  layer.width = layer.height = 312;
+  const b = layer.getContext("2d");
+  if (id === 2) {
+    b.drawImage(img, 61, 113, 66, 80, 61, 113, 66, 80);
+    b.drawImage(img, 184, 113, 77, 80, 184, 113, 77, 80);
+  }
+  b.save();
+  b.clip(body, "evenodd");
+  b.drawImage(img, 0, 0);
+  b.restore();
+  b.globalCompositeOperation = "source-atop";
+  b.drawImage(cloth, 0, 0, 312, 312);
+  return (canvas, m, blink2) => {
+    const c = canvas.getContext("2d"), scale = canvas.width / 312;
+    c.setTransform(scale, 0, 0, scale, 0, 0);
+    c.clearRect(0, 0, 312, 312);
+    c.save();
+    c.translate(156, 312);
+    c.scale(0.948, 0.948);
+    c.translate(-156, -312);
+    c.translate(x + m.x, 312);
+    c.scale(1 + m.lean * 0.5, 1 - m.shoulder / 145);
+    c.translate(-x, -312);
+    c.drawImage(layer, 0, 0);
+    c.fillStyle = skin;
+    c.beginPath();
+    c.ellipse(x, 168, id === 1 ? 33 : 21, 23, 0, 0, Math.PI * 2);
+    c.fill();
+    c.save();
+    c.translate(0, m.y * 0.77 - m.shoulder * 1.5 + (id === 1 ? 4 : 3));
+    rotate2(c, x, 178, m.angle);
+    c.translate(x, 168);
+    c.scale(1 + m.lean, 1 + m.lean);
+    c.translate(-x, -168);
+    c.save();
+    if (id === 1) {
+      shape(
+        c,
+        "M107 6Q132 -9 151 -4Q178 -14 199 4L172 10Z",
+        "#743c34",
+        "#462329",
+        1.25
+      );
+      shape(c, "M140 2Q174 -9 186 1Q177 -3 158 4Z", "#a15f4e");
+    }
+    c.clip(head);
+    c.drawImage(img, 0, 0);
+    face(c, img, a, m, blink2);
+    c.restore();
+    c.save();
+    rotate2(c, ...a.pivot, m.hair - m.angle * 0.27);
+    c.clip(lock);
+    c.drawImage(img, 0, 0);
+    c.restore();
+    c.restore();
+    arm(c, m, rank);
+    c.restore();
+  };
+}
+
+// app/motion.js
+var types = [
+  "balance",
+  "active",
+  "calm",
+  "balance",
+  "active",
+  "calm",
+  "active",
+  "balance"
+];
+var styles = {
+  calm: { rate: 1.36, breathe: 1.3, sway: 0.35, tilt: 0.4 },
+  active: { rate: 2.25, breathe: 2.8, sway: 2.4, tilt: 1.4 },
+  balance: { rate: 1.72, breathe: 2, sway: 1.1, tilt: 0.8 }
+};
+var clamp = (t) => Math.max(0, Math.min(1, t));
+function ease(t) {
+  t = clamp(t);
+  return t * t * (3 - 2 * t);
+}
+function situation(score, previous) {
+  if (score >= 300 || score > 180 && previous === "ahead") return "ahead";
+  if (score <= -300 || score < -180 && previous === "behind") return "behind";
+  return "even";
+}
+var Motion = class {
+  base = "even";
+  candidate = "even";
+  since = 0;
+  event = null;
+  constructor(id) {
+    this.type = types[id];
+  }
+  score(cp, now) {
+    const state = situation(cp, this.base);
+    if (state !== this.candidate) {
+      this.candidate = state;
+      this.since = now;
+    }
+  }
+  react(event, now) {
+    if (this.end) return;
+    this.event = event;
+    this.at = now;
+    this.end = event === "win" || event === "lose";
+  }
+  sample(now) {
+    if (now - this.since >= 550) this.base = this.candidate;
+    if (!this.end && now - this.at >= 1700) this.event = null;
+    return pose(
+      this.type,
+      this.event || this.base,
+      now / 1e3,
+      (now - (this.event ? this.at : this.since + 550)) / 1e3
+    );
+  }
+};
+function pose(type, state, t, age) {
+  const { rate, breathe, sway, tilt } = styles[type];
+  const live = type === "active", calm = type === "calm";
+  const beat = t * rate, breath = Math.sin(beat);
+  const nod = Math.sin(Math.PI * ease((age - 0.15) / 0.8));
+  const base = {
+    x: sway * Math.sin(beat * 0.81),
+    shoulder: -breathe * breath,
+    y: -breath * 0.7,
+    angle: tilt * Math.sin(beat * 0.58),
+    hair: sway * Math.sin(beat - 0.74),
+    lean: 0,
+    brow: 0,
+    lid: 0,
+    smile: 0,
+    surprise: 0,
+    worry: 0,
+    tears: 0,
+    grimace: 0,
+    fist: 0,
+    smirk: 0,
+    jaw: 0
+  };
+  switch (state) {
+    case "behind":
+      base.lid = calm ? 0.45 : 0.05;
+      base.worry = live ? 1 : 0.6;
+      base.brow = calm ? 2 : 0;
+      base.angle += calm ? -2 : live ? -3 : 7;
+      base.lean = live ? 0.055 : 0.018;
+      base.y += live ? 8 : 4;
+      break;
+    case "ahead":
+      base.smile = live ? 1 : calm ? 0.43 : 0.8;
+      base.lid = calm ? 0.35 : 0.08;
+      base.shoulder += live ? -4 : 3;
+      base.y -= live ? 5 : 2;
+      base.angle += live ? -4 : 2;
+      break;
+    case "good":
+      base.brow = -3;
+      base.surprise = calm ? 0.48 : 1;
+      base.y += calm ? 10 * nod : live ? -8 * nod : -4 * nod;
+      base.lean = live ? -0.064 * nod : 0;
+      base.angle += live ? -6 : calm ? 1 : 3;
+      if (live) {
+        base.worry = 1;
+        base.tears = ease(age * 2);
+      }
+      break;
+    case "bad":
+      base.smile = calm ? 0.42 : 1;
+      base.lid = calm ? 0.58 : 0.12;
+      if (calm) base.smirk = ease(age);
+      if (live) {
+        base.jaw = 0.6 + 0.4 * Math.sin(age * 17);
+        base.shoulder += base.jaw * 4;
+      }
+      base.angle += live ? 7 : calm ? -5 : -2;
+      base.y += live ? -6 : calm ? -1 : nod * 8;
+      break;
+    case "win":
+      base.smile = 1;
+      base.lid = calm ? 0.28 : 0;
+      base.shoulder -= calm ? 1 : 4;
+      base.y -= live ? 7 : 3;
+      base.angle += calm ? -4 : live ? -6 : 1;
+      if (live) {
+        base.fist = ease((age - 0.08) / 0.43);
+        base.jaw = 0.8;
+        base.y -= nod * 3;
+      }
+      break;
+    case "lose":
+      base.worry = live ? 1 : 0.55;
+      base.lid = live ? 0.32 : calm ? 1 : 0.72;
+      base.shoulder += live ? 0 : 7 * ease(age);
+      base.y += live ? 6 : 12 * ease(age);
+      base.angle += calm ? 4 : live ? 6 : -8;
+      base.lean = 0.022;
+      if (live) {
+        base.fist = ease(age * 2);
+        base.grimace = 1;
+        base.x += Math.sin(age * 32) * 0.9;
+      } else if (!calm) base.jaw = nod * 0.55;
+      break;
+  }
+  return base;
+}
+
+// app/actor.js
+var reduceMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+function animate(target, id, rank) {
+  if (id == null || id < 0 || id > 2 || reduceMotion()) return;
+  const motion = new Motion(id), canvas = document.createElement("canvas");
+  canvas.className = "actor puppet";
+  canvas.setAttribute("aria-hidden", "true");
+  canvas.width = canvas.height = 468;
+  let render2, frame, disposed = false, last = -Infinity, nextBlink = performance.now() + 2200;
+  let ending, finish2, timer, pose2, interval = 1e3 / 30, slow = 0;
+  function loop(now) {
+    frame = requestAnimationFrame(loop);
+    const elapsed = now - last;
+    if (elapsed < interval - 0.25) return;
+    last = now;
+    const start2 = performance.now();
+    if (now - nextBlink > 175) nextBlink = now + 2800 + Math.random() * 2200;
+    const blink2 = now < nextBlink ? 0 : Math.sin((now - nextBlink) * Math.PI / 175);
+    const targetPose = motion.sample(now);
+    const follow = 1 - Math.exp(-elapsed / (motion.event === "good" ? 70 : 125));
+    if (!pose2) pose2 = targetPose;
+    for (const key2 in pose2) pose2[key2] += (targetPose[key2] - pose2[key2]) * follow;
+    render2(canvas, pose2, blink2);
+    if (ending) {
+      const { x, y, w, at } = ending;
+      const fraction = ease((now - at) / 650);
+      const size = Math.min(innerWidth * 0.92, innerHeight * 0.86, 560);
+      const dx = (innerWidth / 2 - x - w / 2) * fraction, dy = (innerHeight / 2 - y - w / 2) * fraction;
+      canvas.style.transform = "translate(" + dx + "px," + dy + "px) scale(" + (1 + fraction * (size / w - 1)) + ")";
+    }
+    if (performance.now() - start2 > 10 && ++slow === 8) {
+      interval = 1e3 / 20;
+      canvas.width = canvas.height = 312;
+    }
+  }
+  function visibility() {
+    cancelAnimationFrame(frame);
+    if (document.hidden) {
+      finish2?.();
+      return;
+    }
+    if (render2 && !disposed) frame = requestAnimationFrame(loop);
+  }
+  function destroy() {
+    disposed = true;
+    cancelAnimationFrame(frame);
+    clearTimeout(timer);
+    document.removeEventListener("visibilitychange", visibility);
+    canvas.remove();
+    finish2?.();
+  }
+  model(id, rank).then((draw) => {
+    if (disposed) return;
+    render2 = draw;
+    render2(canvas, motion.sample(performance.now()), 0);
+    target.replaceChildren(canvas);
+    document.addEventListener("visibilitychange", visibility);
+    visibility();
+  }).catch(destroy);
+  return {
+    destroy,
+    score(cp) {
+      motion.score(cp, performance.now());
+    },
+    react(good) {
+      motion.react(good ? "good" : "bad", performance.now());
+    },
+    outcome(won) {
+      if (!render2 || document.hidden || disposed || reduceMotion()) return;
+      const { x, y, width: w } = canvas.getBoundingClientRect();
+      if (!w) return;
+      ending = { x, y, w, at: performance.now() };
+      motion.react(won ? "win" : "lose", ending.at);
+      canvas.className = "final-pose";
+      Object.assign(canvas.style, {
+        left: x + "px",
+        top: y + "px",
+        width: w + "px",
+        height: w + "px"
+      });
+      document.body.append(canvas);
+      return new Promise((resolve) => {
+        finish2 = resolve;
+        timer = setTimeout(resolve, 2050);
+      });
+    }
+  };
 }
 
 // app/main.js
@@ -4552,6 +5145,7 @@ var rival = 0;
 var selection = null;
 var options = [];
 var epoch = 0;
+var actor;
 var analyst;
 var flashed = -1;
 var flashTimer;
@@ -4675,6 +5269,9 @@ function leave(nextPage) {
   epoch++;
   clearTimeout(flashTimer);
   clearTimeout(idleTimer);
+  actor?.destroy();
+  actor = null;
+  $("table").inert = false;
   $("stage").className = "";
   delete $("stage").dataset.verdict;
   $("promote").close();
@@ -4684,7 +5281,7 @@ function leave(nextPage) {
 }
 function filters() {
   return Object.fromEntries(
-    [...route].filter(([k]) => ["tab", "book", "p"].includes(k))
+    [...route].filter(([k2]) => ["tab", "book", "p"].includes(k2))
   );
 }
 async function routePage() {
@@ -4816,11 +5413,13 @@ function resume(data) {
   record = buildRecord(game);
   index = flashed = game.moves.length;
   change("live");
-  $("stage").classList.toggle("moving", game.effects);
+  const moving = game.effects && !reduceMotion();
   dress($("backdrop"), game.rival, game.level);
+  if (moving) actor = animate($("backdrop"), game.rival, game.level);
+  $("stage").classList.toggle("moving", moving && !actor);
   $("name").textContent = about(game);
   $("opening").textContent = strategyName(game.book);
-  blink();
+  if (moving && !actor) blink();
   analyst = new Analyst(game, update, { count: pvCount });
   advance();
 }
@@ -4935,6 +5534,7 @@ function advance() {
     return finish(p.color, "\u5165\u7389\u5BA3\u8A00\u52DD\u3061");
   analyst.focus(index, false);
   render();
+  reactToMove();
   if (!human()) cpuTurn();
 }
 async function cpuTurn() {
@@ -5012,6 +5612,17 @@ async function finish(winner, reason) {
     notice("\u68CB\u8B5C\u306E\u4FDD\u5B58\u306B\u5931\u6557\u3057\u307E\u3057\u305F");
     return;
   }
+  if (token !== epoch) return;
+  if (actor && winner) {
+    clearTimeout(flashTimer);
+    $("table").inert = true;
+    drawBoard();
+    $("ply").textContent = index + "\u624B\u76EE";
+    $("turn").textContent = g.result;
+    $("last").textContent = reason;
+    delete $("stage").dataset.verdict;
+    await actor.outcome(winner !== g.side);
+  }
   if (token === epoch) navigate("review", { id: g.id, ply: index }, true);
 }
 function mark() {
@@ -5040,15 +5651,20 @@ function update(ply, done) {
   }
   if (screen !== "live") return;
   renderLive();
+  reactToMove();
+}
+function reactToMove() {
   const mine = index % 2 === (game.side === "black" ? 1 : 0) ? index : index - 1;
   const verdict = grade(game, mine);
-  if (!game.effects || mine <= flashed || !verdict || Math.min(game.scores[mine - 1].depth, game.scores[mine].depth) < 7)
-    return;
+  if (!game.effects || mine <= flashed || !verdict) return;
   flashed = mine;
   const mood = verdict === "\u60AA\u624B" ? "smile" : verdict === "\u7591\u554F\u624B" ? "" : "surprise";
   const stage = $("stage");
   stage.classList.remove("smile", "surprise");
-  if (mood) stage.classList.add(mood);
+  if (mood) {
+    stage.classList.add(mood);
+    actor?.react(verdict === "\u597D\u624B");
+  }
   stage.dataset.verdict = verdict;
   $("last").textContent = verdict;
   clearTimeout(flashTimer);
@@ -5064,6 +5680,7 @@ function renderLive() {
   if (!$("stage").dataset.verdict)
     $("last").textContent = index ? record.current.displayText : "";
   const s = game.scores[index];
+  if (s) actor?.score(value(s) * (game.side === "black" ? -1 : 1));
   $("liveEval").textContent = "\u5148\u624B\u306E\u8A55\u4FA1\u5024\u3000" + format(s);
   const flag = game.marks.includes(index);
   $("mark").textContent = flag ? "\u8981\u691C\u8A0E\u306B\u8A18\u9332\u6E08\u307F" : "\u8981\u691C\u8A0E";
@@ -5383,7 +6000,7 @@ document.addEventListener("visibilitychange", () => {
     save();
     analyst?.pause();
     remaining?.pause();
-  } else if (analyst) {
+  } else if (analyst && (screen !== "live" || ongoing())) {
     analyst.focus(index, screen === "review");
     render();
   } else remaining?.focus(-1, false);

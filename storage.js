@@ -7,10 +7,13 @@ export function snapshot(game) {
 }
 
 const db = new Promise((resolve, reject) => {
-  const request = indexedDB.open("shogi-jyuku", 2);
+  const request = indexedDB.open("shogi-jyuku", 3);
   request.onupgradeneeded = ({ oldVersion }) => {
     const database = request.result;
-    const index = database.createObjectStore("summary", { keyPath: "id" });
+    const index =
+      oldVersion >= 2
+        ? request.transaction.objectStore("summary")
+        : database.createObjectStore("summary", { keyPath: "id" });
     if (!oldVersion) database.createObjectStore("history", { keyPath: "id" });
     else {
       // Only build the new index. Leave the original records intact until saved.

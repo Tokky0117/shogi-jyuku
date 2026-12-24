@@ -1,4 +1,4 @@
-const version = "jyuku-b21ad03ebf63cf09";
+const version = "jyuku-f9a923f861fb9391";
 const books = "jyuku-books-v2";
 const core = [
   "./",
@@ -25,7 +25,20 @@ const core = [
   "tsshogi.txt",
 ];
 self.addEventListener("install", (event) =>
-  event.waitUntil(caches.open(version).then((cache) => cache.addAll(core))),
+  event.waitUntil(
+    caches
+      .open(version)
+      .then((cache) =>
+        cache.addAll(
+          core.map(
+            (path) =>
+              new Request(new URL(path, self.registration.scope), {
+                cache: "reload",
+              }),
+          ),
+        ),
+      ),
+  ),
 );
 self.addEventListener("activate", (event) =>
   event.waitUntil(
