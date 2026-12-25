@@ -8,10 +8,18 @@ let engine;
 async function init(book, threads) {
   const name = threads > 1 ? "mt" : "yaneuraou.mini";
   importScripts(name + ".js");
-  const [wasmBinary, nn, progress] = await Promise.all(
-    [name + ".wasm", "nn.bin", "progress.bin"].map(load),
-  );
-  engine = await YaneuraOu_Mini({ wasmBinary, mainScriptUrlOrBlob: new URL(name + ".js", location.href).href });
+  // WebKit may bypass the offline cache for importScripts in nested workers.
+  // Pass the cached glue to Emscripten so each pthread can load it locally.
+  const [wasmBinary, nn, progress, script] = await Promise.all([
+    load(name + ".wasm"), load("nn.bin"), load("progress.bin"),
+    threads > 1 ? load(name + ".js") : null,
+  ]);
+  engine = await YaneuraOu_Mini({
+    wasmBinary,
+    mainScriptUrlOrBlob: script
+      ? new Blob([script], { type: "text/javascript" })
+      : new URL(name + ".js", location.href).href,
+  });
   engine.FS.mkdir("/eval");
   engine.FS.writeFile("/eval/nn.bin", nn);
   engine.FS.writeFile("/eval/progress.bin", progress);

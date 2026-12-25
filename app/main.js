@@ -13,7 +13,7 @@ import { strategies, strategyMove } from "./strategies";
 const strategyName = (id) =>
   strategies[id] || (id === "none" ? "定跡なし" : "おまかせ");
 import { Search, levels, opponent, choose } from "./search.js";
-import { restore, snapshot, archive, list, loadGame } from "./storage.js";
+import { restore, snapshot, archive, list, loadGame, backup, mergeGames } from "./storage.js";
 import { Analyst, grade, value } from "./analysis.js";
 import { gestureMs } from "./motion.js";
 import { animate, reduceMotion } from "./actor.js";
@@ -285,8 +285,20 @@ function orient(color) {
   for (const c of ["black", "white"])
     $(c).setAttribute("aria-pressed", c === side);
 }
-function start() {
+async function start() {
+  navigator.storage?.persist?.().catch(() => {});
   const saved = restore();
+  if (saved?.result) {
+    $("start").disabled = true;
+    try {
+      await archive(saved, true);
+    } catch {
+      return notice("前の棋譜を保存できないため開始できません");
+    } finally {
+      $("start").disabled = false;
+    }
+    if (screen !== "setup" || restore()) return;
+  }
   if (!saved || saved.result) {
     try {
       snapshot({
@@ -522,6 +534,8 @@ async function finish(winner, reason) {
     };
   try {
     snapshot(g);
+  } catch { /* Still try the independent IndexedDB write. */ }
+  try {
     await archive(g);
   } catch {
     notice("棋譜の保存に失敗しました");
@@ -969,9 +983,77 @@ document.addEventListener("visibilitychange", () => {
   } else remaining?.focus(-1, false);
 });
 window.addEventListener("pagehide", () => save());
+$("exportGames").onclick = async () => {
+  try {
+    const data = await backup();
+    if (!data.games.length) return notice("書き出せる棋譜がありません");
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data)], {
+      type: "application/json",
+    }));
+    const link = node("a");
+    link.href = url;
+    link.download = "shogi-jyuku-" + Date.now() + ".json";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch {
+    notice("棋譜を書き出せませんでした");
+  }
+};
+
+function validateGame(g) {
+  const move = (s) => typeof s === "string" &&
+    /^(?:[1-9][a-i][1-9][a-i]\+?|[PLNSGBR]\*[1-9][a-i])$/.test(s);
+  const ply = (n) => Number.isInteger(n) && n >= 0 && n <= g.moves.length;
+  const line = (l) => Number.isInteger(l.score) && Math.abs(l.score) <= 2147483647 &&
+    ["cp", "mate"].includes(l.unit) && Number.isInteger(l.depth) &&
+    l.depth >= 0 && l.depth < 2048 && Array.isArray(l.pv) && l.pv.every(move);
+  if (typeof g.id !== "string" || !/^[\w-]{1,128}$/.test(g.id) ||
+      !["勝ち", "負け", "引き分け"].includes(g.result) ||
+      !["black", "white"].includes(g.side) || !Number.isSafeInteger(g.finished) ||
+      !Number.isInteger(g.level) || !levels[g.level] ||
+      (g.rival != null && (!Number.isInteger(g.rival) || !rivals[g.rival])) ||
+      (g.book != null && typeof g.book !== "string") ||
+      typeof g.reason !== "string" || !Array.isArray(g.moves) || !g.moves.every(move) ||
+      !Array.isArray(g.marks) || !g.marks.every(ply) ||
+      (g.budgets != null && (!Array.isArray(g.budgets) ||
+        !g.budgets.every(n => Number.isInteger(n) && n >= 0 && n <= 255))))
+    throw Error();
+  for (const [p, s] of Object.entries(g.scores)) {
+    if (!ply(+p) || String(+p) !== p) throw Error();
+    if (s.unit === "end" && Math.abs(s.score) === 1) continue;
+    if (!line(s) || (s.preview && !line(s.preview)) ||
+        (s.lines && (!Array.isArray(s.lines) || s.lines.length > 3 || !s.lines.every(line))))
+      throw Error();
+  }
+  buildRecord(g);
+}
+
+$("importGames").onclick = () => $("gameFile").click();
+$("gameFile").onchange = async (event) => {
+  const file = event.target.files[0];
+  if (!file) return;
+  event.target.value = "";
+  let data;
+  try {
+    data = JSON.parse(await file.text());
+    if (data.format !== "shogi-jyuku-1" || !Array.isArray(data.games)) throw Error();
+    data.games.forEach(validateGame);
+  } catch {
+    return notice("将棋塾の棋譜ファイルを確認してください");
+  }
+  try {
+    const count = await mergeGames(data.games);
+    notice(count ? count + "局を追加しました" : "追加する棋譜はありません");
+  } catch {
+    notice("棋譜を保存できませんでした");
+  }
+};
+
 async function init() {
   const saved = restore();
-  if (saved?.result) await archive(saved);
+  if (saved?.result) await archive(saved, true);
   if (saved && !saved.result && !location.hash) navigate("live", {}, true);
   else routePage();
 }
