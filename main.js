@@ -3007,11 +3007,11 @@ var Record = class _Record {
     if (this.initialPosition.sfen !== record2.initialPosition.sfen) {
       return false;
     }
-    const path = this.movesBefore;
+    const path2 = this.movesBefore;
     this._goto(0);
     this.mergeIntoCurrentPosition(record2);
-    for (let i = 1; i < path.length; i++) {
-      this._append(path[i].move, { ignoreValidation: true });
+    for (let i = 1; i < path2.length; i++) {
+      this._append(path2[i].move, { ignoreValidation: true });
     }
     return true;
   }
@@ -3924,6 +3924,7 @@ function judge(g, p) {
     pending: true,
     label: ""
   };
+  if (before?.book || before?.partial || after?.book || after?.partial) return result;
   if (!complete(before) || before.unit === "end") return result;
   const lines2 = before.lines?.length ? before.lines : [before];
   const same = lines2.find((r) => r.pv?.[0] === move);
@@ -4025,7 +4026,8 @@ function pack(g) {
       continue;
     }
     const lines2 = [s, ...s.lines?.slice(1) || []];
-    words.push(lines2.length + (s.stable ? 8 : 0) + (s.scoreStable ? 16 : 0));
+    words.push(lines2.length | (s.stable ? 8 : 0) | (s.scoreStable ? 16 : 0) | (s.preview ? 32 : 0) | (s.book ? 64 : 0) | (s.partial ? 128 : 0));
+    if (s.preview) lines2.unshift(s.preview);
     for (const l of lines2) {
       const pv = (l.pv || []).slice(0, 8);
       words.push(
@@ -4039,6 +4041,7 @@ function pack(g) {
   return {
     ...meta,
     version: 2,
+    analysisRevision: 3,
     budgets: Uint8Array.from(budgets || []),
     moves: Uint16Array.from(moves, encodeMove),
     marks: new Uint32Array(marks),
@@ -4053,7 +4056,7 @@ function unpack(raw) {
   for (let p = 0; p <= moves.length; p++) {
     const flag = a[at++];
     if (!flag) continue;
-    if (flag >= 100) {
+    if (flag === 100 || flag === 101) {
       scores[p] = {
         unit: "end",
         text: meta.reason,
@@ -4062,62 +4065,100 @@ function unpack(raw) {
       continue;
     }
     const lines2 = [];
-    for (let i = 0; i < (flag & 7); i++) {
+    for (let i = 0; i < (flag & 7) + (flag & 32 ? 1 : 0); i++) {
       const h = a[at++], score = a[at++] | a[at++] << 16;
       const pv = Array.from(a.subarray(at, at + (h & 15)), decodeMove);
       at += pv.length;
       lines2.push({ depth: h >> 5, unit: h & 16 ? "mate" : "cp", score, pv });
     }
+    const preview = flag & 32 ? lines2.shift() : null;
     scores[p] = { ...lines2[0], lines: lines2, stable: !!(flag & 8) };
+    if (preview) scores[p].preview = preview;
+    if (flag & 64) scores[p].book = true;
+    if (flag & 128) scores[p].partial = true;
     if (flag & 16) scores[p].scoreStable = true;
   }
   return {
     ...meta,
     scores,
-    budgets: Array.from(budgets || []),
+    // Revisit time-limited records from before first-PV previews.
+    budgets: Array.from(budgets || [], (v, i) => meta.analysisRevision === 3 || scores[i]?.stable ? v : 0),
     marks: Array.from(marks),
     moves: Array.from(moves, decodeMove)
   };
 }
 
 // app/books.js
-var books = {
-  peta: "\u65B0\u30DA\u30BF\u30B7\u30E7\u30C3\u30AF"
-};
-async function lookup(position, id) {
+var bookCache = "jyuku-books-v3";
+var partitions = 64;
+var path = (n) => "peta3.book." + n;
+var recent = /* @__PURE__ */ new Map();
+var pending = /* @__PURE__ */ new Map();
+var size = 23;
+function bookKey(sfen) {
+  const [board, side2, hand] = sfen.split(" ");
+  if (side2 === "b") return [board, side2, hand].join(" ");
+  const swap = (s) => s.replace(/[a-zA-Z]/g, (c) => c === c.toUpperCase() ? c.toLowerCase() : c.toUpperCase());
+  const rotated = board.match(/\+?[a-zA-Z]|[1-9/]/g).reverse().join("");
+  const hands = hand === "-" ? "-" : swap(hand.match(/(?:\d+)?[a-z]/g)?.join("") || "") + swap(hand.match(/(?:\d+)?[A-Z]/g)?.join("") || "");
+  return swap(rotated) + " b " + hands;
+}
+function rotateMove(usi) {
+  return usi.replace(/([1-9])([a-i])/g, (_, file, rank) => String(10 - Number(file)) + String.fromCharCode(202 - rank.charCodeAt(0)));
+}
+function candidates(data, hash, position) {
+  if (data.byteLength % size) throw Error("\u5B9A\u8DE1\u30C7\u30FC\u30BF\u306E\u4E0D\u6574\u5408");
+  let lo = 0, hi = data.byteLength / size;
+  while (lo < hi) {
+    const mid = lo + hi >> 1;
+    if (data.getBigUint64(mid * size) < hash) lo = mid + 1;
+    else hi = mid;
+  }
+  const at = lo * size;
+  if (at >= data.byteLength || data.getBigUint64(at) !== hash) return [];
+  const rows = [];
+  for (let i = at + 8; i < at + size; i += 5) {
+    const code = data.getUint16(i);
+    if (code === 65535) break;
+    const raw = decodeMove(code);
+    const usi = position.color === "white" ? rotateMove(raw) : raw;
+    const m = position.createMoveByUSI(usi);
+    if (!m || !position.isValidMove(m)) continue;
+    const score = data.getInt8(i + 2) * 65536 + data.getUint16(i + 3);
+    rows.push({ unit: "cp", score, pv: [usi], depth: 0 });
+  }
+  return rows;
+}
+async function read(n) {
+  const response = await fetch(path(n));
+  if (!response.ok) throw Error("\u5B9A\u8DE1\u306E\u53D6\u5F97\u5931\u6557");
+  const data = new DataView(await response.arrayBuffer());
+  if (!data.byteLength || data.byteLength % size) throw Error("\u5B9A\u8DE1\u30C7\u30FC\u30BF\u306E\u4E0D\u6574\u5408");
+  if (recent.size >= 4) recent.delete(recent.keys().next().value);
+  recent.set(n, data);
+  return data;
+}
+async function lookup(position, id = "peta") {
   if (id === "none") return [];
   const sfen = position.sfen.split(" ").slice(0, 3).join(" ");
-  const key2 = new DataView(
-    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(sfen))
-  );
-  const hash = key2.getBigUint64(0);
-  const res = await fetch(id + ".book." + (key2.getUint8(0) >> 4));
-  if (!res.ok) throw Error("\u5B9A\u8DE1\u306E\u53D6\u5F97\u5931\u6557");
-  const data = new DataView(await res.arrayBuffer());
-  let left = 0, right = data.byteLength / 10;
-  while (left < right) {
-    const mid = left + right >> 1;
-    if (data.getBigUint64(mid * 10) < hash) left = mid + 1;
-    else right = mid;
-  }
-  const moves = [];
-  for (let i = left * 10; i < data.byteLength && data.getBigUint64(i) === hash; i += 10) {
-    const usi = decodeMove(data.getUint16(i + 8));
-    const move = position.createMoveByUSI(usi);
-    if (move && position.isValidMove(move)) moves.push(usi);
-  }
-  return moves;
+  const key2 = new DataView(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(bookKey(sfen))));
+  const n = key2.getUint8(0) >> 2;
+  if (!recent.has(n) && !pending.has(n))
+    pending.set(n, read(n).finally(() => pending.delete(n)));
+  const data = recent.get(n) || await pending.get(n);
+  if (position.sfen.split(" ").slice(0, 3).join(" ") !== sfen) return [];
+  return candidates(data, key2.getBigUint64(0), position);
 }
 async function cacheBooks(report) {
-  const paths = Object.keys(books).flatMap(
-    (id) => Array.from({ length: 16 }, (_, i) => id + ".book." + i)
-  );
-  let n = 0;
-  for (const path of paths) {
-    const response = await fetch(path);
-    if (!response.ok) throw Error(path);
-    await response.arrayBuffer();
-    report(Math.round(++n / paths.length * 100));
+  const cache = await caches.open(bookCache);
+  for (let i = 0; i < partitions; i++) {
+    const url = path(i);
+    if (!await cache.match(url)) {
+      const response = await fetch(url);
+      if (!response.ok) throw Error(url);
+      if (!await cache.match(url)) await cache.put(url, response);
+    }
+    report(Math.round((i + 1) / partitions * 100));
   }
 }
 
@@ -4221,63 +4262,154 @@ function strategyMove(id, sfen) {
 }
 
 // app/search.js
+var parallelUnavailable = false;
+function threadCount(cores, replay) {
+  const spare = cores - (replay ? 1 : 2);
+  return spare >= 4 ? 4 : spare >= 2 ? 2 : 1;
+}
+function canReuse(previous, position) {
+  if (!previous?.best) return false;
+  const gap2 = previous.position === "position startpos" ? " moves " : " ";
+  return position === previous.position + gap2 + previous.best;
+}
+function parseInfo(line) {
+  const match = line.match(/depth (\d+).*?multipv (\d+) score (cp|mate) ([-+]?\d+|[-+]) .*?pv (.+)/);
+  if (!match) return;
+  const [, depth, rank, unit, raw, moves] = match;
+  return {
+    rank: +rank,
+    bound: line.includes("bound"),
+    depth: +depth,
+    unit,
+    score: raw === "-" ? -1 : raw === "+" ? 1 : Number(raw),
+    pv: moves.trim().split(/\s+/).slice(0, 16)
+  };
+}
 var Search = class {
-  stop() {
-    this.worker?.terminate();
-    this.worker = null;
+  dispose() {
     clearTimeout(this.timer);
+    clearTimeout(this.watch);
+    this.worker?.terminate();
+    this.worker = this.active = this.previous = null;
+    this.state = "off";
+  }
+  stop() {
+    const job = this.active;
+    if (!job) return;
+    clearTimeout(this.timer);
+    this.active = null;
+    if (!job.options.analysis) return this.dispose();
+    if (this.state !== "searching") return;
+    if (this.threads === 1) return this.dispose();
+    this.state = "stopping";
+    this.worker.postMessage(["stop"]);
+    this.watch = setTimeout(() => this.restart(), 600);
+  }
+  restart() {
+    const job = this.active;
+    const multi = this.threads > 1;
+    this.dispose();
+    if (multi) parallelUnavailable = true;
+    if (!job) return;
+    if (multi && job.deadline > performance.now() + 100) {
+      this.run(
+        job.position,
+        job.options,
+        job.done,
+        job.progress,
+        job.fail,
+        job.deadline - performance.now()
+      );
+    } else job.fail();
   }
   run(position, options2, done, progress, fail, limit = 1e4) {
     this.stop();
-    const worker = this.worker = new Worker("./engine.js");
-    worker.postMessage({ init: true, book: options2.book });
-    let results = [];
-    const finish2 = (move) => {
-      this.stop();
-      if (!move && !results[0]) return fail();
-      done(results.filter(Boolean), move || results[0].pv[0]);
+    const threads = options2.analysis && !parallelUnavailable && globalThis.crossOriginIsolated && typeof SharedArrayBuffer !== "undefined" ? options2.threads || 1 : 1;
+    if (this.worker && (threads !== this.threads || !options2.analysis)) this.dispose();
+    const job = this.active = {
+      position,
+      options: options2,
+      done,
+      progress,
+      fail,
+      deadline: performance.now() + limit,
+      rows: [],
+      latest: []
     };
-    worker.onerror = () => {
-      if (worker !== this.worker) return;
-      this.stop();
-      fail();
-    };
-    const started = performance.now();
-    this.timer = setTimeout(worker.onerror, limit);
-    worker.onmessage = ({ data }) => {
-      if (worker !== this.worker) return;
-      if (data.startsWith("error")) return worker.onerror();
-      if (data === "readyok") {
-        clearTimeout(this.timer);
-        this.timer = setTimeout(
-          () => finish2(),
-          Math.max(1, limit - performance.now() + started)
-        );
-        worker.postMessage([
-          "setoption name MultiPV value " + options2.count,
-          position,
-          "go " + options2.go
-        ]);
-        return;
-      }
-      if (data.startsWith("bestmove")) return finish2(data.split(" ")[1]);
-      const match = data.match(
-        /depth (\d+).*?multipv (\d+) score (cp|mate) ([-+]?\d+|[-+]) .*?pv (.+)/
-      );
-      if (!match) return;
-      const [, depth, rank, unit, raw, line] = match;
-      const score = Number(raw) || (raw === "-" ? -1 : raw === "+" ? 1 : 0);
-      const item = {
-        bound: data.includes("bound"),
-        depth: +depth,
-        unit,
-        score,
-        pv: line.trim().split(/\s+/).slice(0, 16)
+    this.timer = setTimeout(() => {
+      if (this.active !== job) return;
+      if (!job.latest.length) return this.restart();
+      this.finish();
+    }, limit);
+    if (this.worker) {
+      if (this.state === "idle") this.prepare();
+      return;
+    }
+    this.threads = threads;
+    this.state = "init";
+    try {
+      const worker = this.worker = new Worker("./engine.js");
+      worker.onerror = () => {
+        if (worker === this.worker) this.restart();
       };
-      if (!results[rank - 1] || !data.includes("bound"))
-        results[rank - 1] = item;
-      progress?.(results.filter(Boolean));
-    };
+      worker.onmessage = ({ data }) => {
+        if (worker === this.worker) this.receive(data);
+      };
+      if (threads > 1)
+        this.watch = setTimeout(() => this.restart(), Math.min(3500, limit * 0.65));
+      worker.postMessage({ init: true, threads, book: options2.book });
+    } catch {
+      this.restart();
+    }
+  }
+  prepare() {
+    const job = this.active;
+    if (!job) return;
+    if (canReuse(this.previous, job.position)) return this.go();
+    this.state = "reset";
+    this.previous = null;
+    this.worker.postMessage(["isready", "usinewgame"]);
+  }
+  go() {
+    const { position, options: options2, deadline } = this.active;
+    this.state = "searching";
+    this.previous = { position };
+    const go = options2.analysis ? "movetime " + Math.max(1, Math.floor(deadline - performance.now() - 80)) : options2.go;
+    this.worker.postMessage(["setoption name MultiPV value " + options2.count, position, "go " + go]);
+  }
+  finish(move) {
+    const job = this.active;
+    const rows = job.latest;
+    this.stop();
+    if (!move && !rows.length) return job.fail();
+    job.done(rows, move || rows[0].pv[0]);
+  }
+  receive(data) {
+    if (data.startsWith("error")) return this.restart();
+    if (data === "readyok") {
+      clearTimeout(this.watch);
+      this.state = "idle";
+      if (this.active) this.go();
+      return;
+    }
+    if (data.startsWith("bestmove")) {
+      clearTimeout(this.watch);
+      const draining = this.state === "stopping";
+      this.state = "idle";
+      if (draining) return this.prepare();
+      if (this.active) this.finish(data.split(" ")[1]);
+      return;
+    }
+    const job = this.active;
+    if (!job || this.state !== "searching") return;
+    const row = parseInfo(data);
+    if (!row || row.rank > job.options.count) return;
+    if (row.rank === 1) job.rows = [];
+    if (row.bound || row.rank !== job.rows.length + 1 || row.rank > 1 && row.depth !== job.rows[0].depth) return;
+    if (row.rank === 1) this.previous.best = row.pv[0];
+    job.rows.push(row);
+    job.latest = job.rows.slice();
+    job.progress?.(job.latest);
   }
 };
 var levels = [
@@ -4348,7 +4480,7 @@ async function archive(game2) {
   });
   if (restore()?.id === data.id) localStorage.removeItem(key);
 }
-async function read(store, id) {
+async function read2(store, id) {
   const database = await db;
   return new Promise((resolve, reject) => {
     const source = database.transaction(store).objectStore(store);
@@ -4357,8 +4489,8 @@ async function read(store, id) {
     request.onsuccess = () => resolve(request.result);
   });
 }
-var loadGame = async (id) => unpack(await read("history", id));
-var list = async () => (await read("summary")).sort((a, b) => b.finished - a.finished);
+var loadGame = async (id) => unpack(await read2("history", id));
+var list = async () => (await read2("summary")).sort((a, b) => b.finished - a.finished);
 
 // app/analysis.js
 var value = (r) => r.unit === "cp" ? r.score : Math.sign(r.score) * 1e5;
@@ -4405,6 +4537,7 @@ var Analyst = class {
     this.attempts = /* @__PURE__ */ new Map();
     game2.budgets ??= [];
     this.count = options2.count || (() => 3);
+    this.book = options2.book;
     this.paused = true;
   }
   stop(i) {
@@ -4415,6 +4548,7 @@ var Analyst = class {
     this.paused = true;
     this.stop(0);
     this.stop(1);
+    for (const runner of this.runners) runner.dispose?.();
   }
   focus(ply, replay) {
     if (this.ply !== ply || this.replay !== replay) this.stop(0);
@@ -4444,12 +4578,12 @@ var Analyst = class {
     if (ply >= 0 && !this.jobs[0] && needed(ply))
       this.start(0, ply, seconds(ply));
     if (this.jobs[1]) return;
-    const pending = Array.from({ length: g.moves.length + 1 }, (_, p) => p).filter(
+    const pending2 = Array.from({ length: g.moves.length + 1 }, (_, p) => p).filter(
       (p) => p !== ply && needed(p) && (replay || urgent.has(p) || !g.scores[p])
     ).sort(
       (a, b) => (priority.get(b) || 0) - (priority.get(a) || 0) || Number(urgent.has(b)) - Number(urgent.has(a)) || a - b
     );
-    if (pending.length) this.start(1, pending[0], seconds(pending[0]));
+    if (pending2.length) this.start(1, pending2[0], seconds(pending2[0]));
   }
   start(slot, ply, seconds) {
     const g = this.g, runner = this.runners[slot], test = new Stability();
@@ -4461,7 +4595,7 @@ var Analyst = class {
       this.stop(slot);
       this.attempts.set(ply, seconds);
       record2(rows, stable);
-      if (rows.length && g.scores[ply]) g.budgets[ply] = seconds;
+      if (rows.length && g.scores[ply] && !g.scores[ply].book) g.budgets[ply] = seconds;
       this.schedule();
       this.update(ply, true);
     };
@@ -4475,19 +4609,44 @@ var Analyst = class {
       }));
       if (!lines2.length) return;
       const old = g.scores[ply];
-      if (!stable && (old?.stable || old?.lines?.length && (old.depth > lines2[0].depth || old.lines.length === count && lines2.length !== count)))
+      if (old?.unit === "end" || old?.stable && !stable) return;
+      const first = lines2[0];
+      if (!stable && old && first.depth < old.depth) return;
+      if (lines2.length !== count || new Set(lines2.map((l) => l.pv[0])).size !== count) {
+        if (old?.lines?.length === count) {
+          if (first.depth >= (old.preview?.depth ?? old.depth)) old.preview = first;
+        } else {
+          g.scores[ply] = { ...first, lines: [first], partial: true, stable: false };
+        }
         return;
-      g.scores[ply] = { ...lines2[0], lines: lines2, stable };
-      if (lines2.length === count && test.scoreStable(rows[0]))
-        g.scores[ply].scoreStable = true;
+      }
+      const next = g.scores[ply] = { ...first, lines: lines2, stable };
+      if (!stable && old?.preview?.depth > first.depth) next.preview = old.preview;
+      if (test.scoreStable(rows[0])) next.scoreStable = true;
     }
     if (!count) {
       queueMicrotask(() => finish2());
       return;
     }
+    if (this.book && !g.scores[ply]) {
+      this.book(ply, g).then((entries) => {
+        if (this.jobs[slot] !== job || g.scores[ply] || !entries.length) return;
+        const lines2 = entries.slice(0, count).map((r) => ({
+          ...r,
+          score: r.score * (ply % 2 ? -1 : 1)
+        }));
+        g.scores[ply] = { ...lines2[0], lines: lines2, book: true, stable: false };
+        this.update(ply, false);
+      }).catch(() => {
+      });
+    }
     runner.run(
       position,
-      { count, go: "movetime " + (seconds * 1e3 - 80) },
+      {
+        count,
+        analysis: true,
+        threads: slot === 0 ? threadCount(globalThis.navigator?.hardwareConcurrency || 1, this.replay) : 1
+      },
       (rows) => finish2(rows),
       (rows) => {
         if (this.jobs[slot] !== job) return;
@@ -4820,7 +4979,7 @@ async function silhouette(id) {
   const canvas = document.createElement("canvas"), w = canvas.width = 312;
   canvas.height = w * 4;
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  const size = sprite.naturalWidth / 4;
+  const size2 = sprite.naturalWidth / 4;
   for (let y = 0; y < 4; y++) {
     let visit = function(i) {
       const p = i * 4;
@@ -4831,10 +4990,10 @@ async function silhouette(id) {
     };
     ctx.drawImage(
       sprite,
-      size * (id % 4) + 1,
-      size * y + 1,
-      size - 2,
-      size - 2,
+      size2 * (id % 4) + 1,
+      size2 * y + 1,
+      size2 - 2,
+      size2 - 2,
       0,
       y * w,
       w,
@@ -5160,9 +5319,9 @@ function animate(target, id, rank) {
     if (ending) {
       const { x, y, w, at } = ending;
       const fraction = ease((now - at) / 650);
-      const size = Math.min(innerWidth * 0.92, innerHeight * 0.86, 560);
+      const size2 = Math.min(innerWidth * 0.92, innerHeight * 0.86, 560);
       const dx = (innerWidth / 2 - x - w / 2) * fraction, dy = (innerHeight / 2 - y - w / 2) * fraction;
-      canvas.style.transform = "translate(" + dx + "px," + dy + "px) scale(" + (1 + fraction * (size / w - 1)) + ")";
+      canvas.style.transform = "translate(" + dx + "px," + dy + "px) scale(" + (1 + fraction * (size2 / w - 1)) + ")";
     }
     if (performance.now() - start2 > 10 && ++slow === 8) {
       interval = 1e3 / 20;
@@ -5315,6 +5474,10 @@ function hasMove(p) {
     (t) => p.hand(p.color).count(t) && legalFrom(p, t).length
   );
 }
+var analysisOptions = {
+  count: pvCount,
+  book: (ply, g) => lookup(buildRecord(g, ply).position)
+};
 function pvCount(ply, source = game) {
   const p = buildRecord(source, ply).position;
   let count = 0;
@@ -5524,7 +5687,7 @@ function resume(data) {
   $("name").textContent = about(game);
   $("opening").textContent = strategyName(game.book);
   if (moving && !actor) blink();
-  analyst = new Analyst(game, update, { count: pvCount });
+  analyst = new Analyst(game, update, analysisOptions);
   advance();
 }
 function select(from) {
@@ -5667,7 +5830,7 @@ async function cpuTurn() {
         lookup(p, "peta"),
         new Promise((_, reject) => setTimeout(reject, 1500))
       ]);
-      base = moves[0];
+      base = moves[0]?.pv[0];
     } catch {
       if (epoch === token) notice("\u5B9A\u8DE1\u3092\u53D6\u5F97\u3067\u304D\u306A\u3044\u305F\u3081\u901A\u5E38\u63A2\u7D22\u3092\u4F7F\u3044\u307E\u3059\u3002");
     }
@@ -5786,9 +5949,9 @@ function renderLive() {
   $("ply").textContent = index + "\u624B\u76EE";
   if (!$("stage").dataset.verdict)
     $("last").textContent = index ? record.current.displayText : "";
-  const s = game.scores[index];
+  const s = game.scores[index]?.preview || game.scores[index];
   if (s) actor?.score(value(s) * (game.side === "black" ? -1 : 1));
-  $("liveEval").textContent = "\u5148\u624B\u306E\u8A55\u4FA1\u5024\u3000" + format(s);
+  $("liveEval").textContent = (s?.book ? "\u5148\u624B\u306E\u5B9A\u8DE1\u5024\u3000" : "\u5148\u624B\u306E\u8A55\u4FA1\u5024\u3000") + format(s);
   const flag = game.marks.includes(index);
   $("mark").textContent = flag ? "\u8981\u691C\u8A0E\u306B\u8A18\u9332\u6E08\u307F" : "\u8981\u691C\u8A0E";
   $("mark").setAttribute("aria-pressed", flag);
@@ -5825,7 +5988,7 @@ function openReview(data, ply) {
       return b;
     })
   );
-  analyst = new Analyst(game, update, { count: pvCount });
+  analyst = new Analyst(game, update, analysisOptions);
   seek(ply);
 }
 var scrollTimer;
@@ -5881,7 +6044,7 @@ function plot() {
   const ctx = c.getContext("2d");
   ctx.scale(scale, scale);
   const x = (p) => 5 + (w - 10) * p / (game.moves.length || 1);
-  const y = (s2) => h / 2 - (h / 2 - 5) * Math.tanh(value(s2) / 1e3);
+  const y = (s2) => h / 2 - (h / 2 - 5) * Math.tanh(value(s2.preview || s2) / 1e3);
   const stroke = (a, b, c2, d, color, width) => {
     ctx.strokeStyle = color;
     ctx.lineWidth = width;
@@ -5907,7 +6070,11 @@ function plot() {
 function renderInfo() {
   const s = game.scores[index], busy = analyst.jobs.some((j) => j?.ply === index);
   $("pending").textContent = busy ? "\u89E3\u6790\u4E2D" : s?.stable || s?.unit === "end" ? "\u5B8C\u4E86" : s ? "\u66AB\u5B9A" : "\u672A\u53D6\u5F97";
-  $("score").textContent = format(s);
+  const shown = variation?.row || s?.preview || s;
+  $("scoreTitle").textContent = variation ? "\u5019\u88DC\uFF08\u5148\u624B\u57FA\u6E96\uFF09" : "\u5148\u624B\u306E\u8A55\u4FA1\u5024";
+  $("score").textContent = format(shown);
+  if (shown?.book || variation?.book) $("pending").textContent = busy ? "\u5B9A\u8DE1\uFF08\u89E3\u6790\u4E2D\uFF09" : "\u5B9A\u8DE1";
+  $("candidateTitle").textContent = s?.book ? "\u5B9A\u8DE1\u306E\u5019\u88DC\u624B" : s?.preview ? "\u5019\u88DC\u624B\uFF08\u66F4\u65B0\u4E2D\uFF09" : "\u5019\u88DC\u624B";
   $("comment").textContent = grade(game, index);
   $("pins").hidden = !game.marks.length;
   $("pins").textContent = game.marks.includes(index) ? "\u2691 \u8981\u691C\u8A0E" : "\u8981\u691C\u8A0E\u3078";
@@ -5917,23 +6084,28 @@ function renderInfo() {
   if (variation) return;
   const rows = s?.lines || (s?.pv ? [s] : []);
   const key2 = JSON.stringify([game.id, index, rows.map((r) => r.pv[0])]);
-  if ($("lines").dataset.key === key2) return;
-  $("lines").dataset.key = key2;
-  $("lines").replaceChildren(
-    ...rows.flatMap((row, i) => {
+  const lines2 = $("lines");
+  if (lines2.dataset.key !== key2) {
+    lines2.dataset.key = key2;
+    lines2.replaceChildren(...rows.flatMap((row, i) => {
       const m = record.position.createMoveByUSI(row.pv[0]);
       if (!m || !record.position.isValidMove(m)) return [];
-      return button(
-        formatMove(record.position, m, { compatible: true }),
-        "candidate",
-        () => {
-          const line = game.scores[index].lines?.[i] || game.scores[index];
-          variation = { moves: line.pv.slice(0, 8), step: 0 };
-          step(1);
-        }
-      );
-    })
-  );
+      const b = button("", "candidate", () => {
+        const current = game.scores[index];
+        const line = current.lines?.[i] || current;
+        variation = { moves: line.pv.slice(0, 8), step: 0, row: line, book: current.book };
+        step(1);
+      });
+      b.dataset.rank = i;
+      b.append(node("span", formatMove(record.position, m, { compatible: true })), node("span", "", "candidateScore"));
+      return b;
+    }));
+  }
+  for (const b of lines2.children) {
+    const row = rows[b.dataset.rank];
+    b.lastChild.textContent = format(row);
+    b.setAttribute("aria-label", b.firstChild.textContent + " \u5148\u624B\u306E\u8A55\u4FA1\u5024 " + format(row));
+  }
 }
 function step(delta) {
   const next = variation.step + delta;
@@ -6126,9 +6298,21 @@ init().catch(() => {
 $("download").disabled = true;
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("./sw.js").then(() => navigator.serviceWorker.ready).then(async () => {
+    const isolate = () => {
+      if (screen !== "title" || globalThis.crossOriginIsolated || !navigator.serviceWorker.controller) return;
+      try {
+        if (sessionStorage.getItem("jyuku:isolation")) return;
+        sessionStorage.setItem("jyuku:isolation", "1");
+        location.reload();
+      } catch {
+      }
+    };
+    if (!navigator.serviceWorker.controller)
+      navigator.serviceWorker.addEventListener("controllerchange", () => setTimeout(isolate, 300), { once: true });
+    else if (!globalThis.crossOriginIsolated) setTimeout(isolate, 300);
     $("offline").textContent = "\u672C\u4F53\u3068AI\u306F\u30AA\u30D5\u30E9\u30A4\u30F3\u5229\u7528\u53EF\u80FD\u3002\u5B9A\u8DE1\u306F\u4F7F\u7528\u6642\u306B\u53D6\u5F97\u3057\u307E\u3059\u3002";
     $("download").disabled = false;
-    if ((await (await caches.open("jyuku-books-v2")).keys()).length === 16)
+    if ((await (await caches.open(bookCache)).keys()).length === partitions)
       $("offline").textContent = "\u672C\u4F53\u30FBAI\u30FB\u65B0\u30DA\u30BF\u30B7\u30E7\u30C3\u30AF\u5B9A\u8DE1\u3092\u4FDD\u5B58\u6E08\u307F\u3067\u3059\u3002";
     $("download").onclick = async () => {
       $("download").disabled = true;
