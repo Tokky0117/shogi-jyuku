@@ -1,5 +1,5 @@
 const version = "jyuku-BUILD_VERSION";
-const books = "jyuku-books-v2";
+const books = "jyuku-books-v3";
 const core = [
   "./",
   "index.html",
@@ -21,6 +21,9 @@ const core = [
   "icon-512.png",
   "manifest.webmanifest",
   "engine.js",
+  "mt.js",
+  "mt.wasm",
+  "mt.worker.js",
   "yaneuraou.mini.js",
   "yaneuraou.mini.wasm",
   "nn.bin",
@@ -73,13 +76,21 @@ self.addEventListener("fetch", (event) => {
     return;
   event.respondWith(
     (async () => {
-      const isBook = url.pathname.includes(".book.");
+      const isBook = url.pathname.includes("peta3.book.");
       const cache = await caches.open(isBook ? books : version);
       const cached = await cache.match(event.request, { ignoreSearch: true });
-      if (cached) return cached;
-      const response = await fetch(event.request);
-      if (response.ok && isBook)
-        await cache.put(event.request, response.clone());
+      const response = cached || await fetch(event.request);
+      if (!cached && response.ok && isBook)
+        await cache.put(event.request, response.clone()).catch(() => {});
+      // GitHub Pages cannot supply isolation headers. Set these on documents
+      // and worker entry points, including nested pthread workers.
+      if (["document", "worker", "sharedworker"].includes(event.request.destination) ||
+          url.pathname.endsWith(".js") || event.request.mode === "navigate") {
+        const headers = new Headers(response.headers);
+        headers.set("Cross-Origin-Opener-Policy", "same-origin");
+        headers.set("Cross-Origin-Embedder-Policy", "require-corp");
+        return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+      }
       return response;
     })(),
   );

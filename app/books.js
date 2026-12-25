@@ -1,46 +1,86 @@
-export const books = {
-  peta: "新ペタショック",
-};
-import { decodeMove as decode } from "./codec.js";
-export async function lookup(position, id) {
+import { decodeMove } from "./codec.js";
+
+export const bookCache = "jyuku-books-v3";
+export const partitions = 64;
+const path = (n) => "peta3.book." + n;
+const recent = new Map();
+const pending = new Map();
+const size = 23;
+
+// The official book is normalized to Black to move, including hand pieces.
+export function bookKey(sfen) {
+  const [board, side, hand] = sfen.split(" ");
+  if (side === "b") return [board, side, hand].join(" ");
+  const swap = s => s.replace(/[a-zA-Z]/g, c =>
+    c === c.toUpperCase() ? c.toLowerCase() : c.toUpperCase());
+  const rotated = board.match(/\+?[a-zA-Z]|[1-9/]/g).reverse().join("");
+  const hands = hand === "-" ? "-" :
+    swap(hand.match(/(?:\d+)?[a-z]/g)?.join("") || "") +
+    swap(hand.match(/(?:\d+)?[A-Z]/g)?.join("") || "");
+  return swap(rotated) + " b " + hands;
+}
+
+export function rotateMove(usi) {
+  return usi.replace(/([1-9])([a-i])/g, (_,file,rank) =>
+    String(10 - Number(file)) + String.fromCharCode(202 - rank.charCodeAt(0)));
+}
+
+// One sorted row per position. Each move has a signed 24-bit score.
+export function candidates(data, hash, position) {
+  if (data.byteLength % size) throw Error("定跡データの不整合");
+  let lo = 0, hi = data.byteLength / size;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (data.getBigUint64(mid * size) < hash) lo = mid + 1;
+    else hi = mid;
+  }
+  const at = lo * size;
+  if (at >= data.byteLength || data.getBigUint64(at) !== hash) return [];
+  const rows = [];
+  for (let i = at + 8; i < at + size; i += 5) {
+    const code = data.getUint16(i);
+    if (code === 65535) break;
+    const raw = decodeMove(code);
+    const usi = position.color === "white" ? rotateMove(raw) : raw;
+    const m = position.createMoveByUSI(usi);
+    if (!m || !position.isValidMove(m)) continue;
+    const score = data.getInt8(i + 2) * 65536 + data.getUint16(i + 3);
+    rows.push({ unit: "cp", score, pv: [usi], depth: 0 });
+  }
+  return rows;
+}
+
+async function read(n) {
+  const response = await fetch(path(n));
+  if (!response.ok) throw Error("定跡の取得失敗");
+  const data = new DataView(await response.arrayBuffer());
+  if (!data.byteLength || data.byteLength % size) throw Error("定跡データの不整合");
+  if (recent.size >= 4) recent.delete(recent.keys().next().value);
+  recent.set(n, data);
+  return data;
+}
+
+export async function lookup(position, id = "peta") {
   if (id === "none") return [];
   const sfen = position.sfen.split(" ").slice(0, 3).join(" ");
-
-  const key = new DataView(
-    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(sfen)),
-  );
-  const hash = key.getBigUint64(0);
-  const res = await fetch(id + ".book." + (key.getUint8(0) >> 4));
-  if (!res.ok) throw Error("定跡の取得失敗");
-  const data = new DataView(await res.arrayBuffer());
-  let left = 0,
-    right = data.byteLength / 10;
-  while (left < right) {
-    const mid = (left + right) >> 1;
-    if (data.getBigUint64(mid * 10) < hash) left = mid + 1;
-    else right = mid;
-  }
-  const moves = [];
-  for (
-    let i = left * 10;
-    i < data.byteLength && data.getBigUint64(i) === hash;
-    i += 10
-  ) {
-    const usi = decode(data.getUint16(i + 8));
-    const move = position.createMoveByUSI(usi);
-    if (move && position.isValidMove(move)) moves.push(usi);
-  }
-  return moves;
+  const key = new DataView(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(bookKey(sfen))));
+  const n = key.getUint8(0) >> 2;
+  if (!recent.has(n) && !pending.has(n))
+    pending.set(n, read(n).finally(() => pending.delete(n)));
+  const data = recent.get(n) || await pending.get(n);
+  if (position.sfen.split(" ").slice(0, 3).join(" ") !== sfen) return [];
+  return candidates(data, key.getBigUint64(0), position);
 }
+
 export async function cacheBooks(report) {
-  const paths = Object.keys(books).flatMap((id) =>
-    Array.from({ length: 16 }, (_, i) => id + ".book." + i),
-  );
-  let n = 0;
-  for (const path of paths) {
-    const response = await fetch(path);
-    if (!response.ok) throw Error(path);
-    await response.arrayBuffer();
-    report(Math.round((++n / paths.length) * 100));
+  const cache = await caches.open(bookCache);
+  for (let i = 0; i < partitions; i++) {
+    const url = path(i);
+    if (!(await cache.match(url))) {
+      const response = await fetch(url);
+      if (!response.ok) throw Error(url);
+      if (!(await cache.match(url))) await cache.put(url, response);
+    }
+    report(Math.round(((i + 1) / partitions) * 100));
   }
 }

@@ -1,4 +1,4 @@
-import { Search } from "./search.js";
+import { Search, threadCount } from "./search.js";
 import { judge, expected, spread } from "./judgment.js";
 
 export const value = (r) =>
@@ -73,6 +73,7 @@ export class Analyst {
     this.attempts = new Map();
     game.budgets ??= [];
     this.count = options.count || (() => 3);
+    this.book = options.book;
     this.paused = true;
   }
   stop(i) {
@@ -83,6 +84,7 @@ export class Analyst {
     this.paused = true;
     this.stop(0);
     this.stop(1);
+    for (const runner of this.runners) runner.dispose?.();
   }
   focus(ply, replay) {
     if (this.ply !== ply || this.replay !== replay) this.stop(0);
@@ -145,7 +147,7 @@ export class Analyst {
       this.stop(slot);
       this.attempts.set(ply, seconds);
       record(rows, stable);
-      if (rows.length && g.scores[ply]) g.budgets[ply] = seconds;
+      if (rows.length && g.scores[ply] && !g.scores[ply].book) g.budgets[ply] = seconds;
       this.schedule();
       this.update(ply, true);
     };
@@ -161,25 +163,42 @@ export class Analyst {
         }));
       if (!lines.length) return;
       const old = g.scores[ply];
-      if (
-        !stable &&
-        (old?.stable ||
-          (old?.lines?.length &&
-            (old.depth > lines[0].depth ||
-              (old.lines.length === count && lines.length !== count))))
-      )
+      if (old?.unit === "end" || (old?.stable && !stable)) return;
+      const first = lines[0];
+      if (!stable && old && first.depth < old.depth) return;
+      if (lines.length !== count || new Set(lines.map(l => l.pv[0])).size !== count) {
+        // Keep the previous complete set intact for judgment and PV playback.
+        if (old?.lines?.length === count) {
+          if (first.depth >= (old.preview?.depth ?? old.depth)) old.preview = first;
+        } else {
+          g.scores[ply] = { ...first, lines: [first], partial: true, stable: false };
+        }
         return;
-      g.scores[ply] = { ...lines[0], lines, stable };
-      if (lines.length === count && test.scoreStable(rows[0]))
-        g.scores[ply].scoreStable = true;
+      }
+      const next = g.scores[ply] = { ...first, lines, stable };
+      if (!stable && old?.preview?.depth > first.depth) next.preview = old.preview;
+      if (test.scoreStable(rows[0])) next.scoreStable = true;
     }
     if (!count) {
       queueMicrotask(() => finish());
       return;
     }
+    if (this.book && !g.scores[ply]) {
+      this.book(ply, g).then((entries) => {
+        if (this.jobs[slot] !== job || g.scores[ply] || !entries.length) return;
+        const lines = entries.slice(0, count).map(r => ({
+          ...r, score: r.score * (ply % 2 ? -1 : 1),
+        }));
+        g.scores[ply] = { ...lines[0], lines, book: true, stable: false };
+        this.update(ply, false);
+      }).catch(() => {}); // Offline and missing shards never block real analysis.
+    }
     runner.run(
       position,
-      { count, go: "movetime " + (seconds * 1000 - 80) },
+      {
+        count, analysis: true,
+        threads: slot === 0 ? threadCount(globalThis.navigator?.hardwareConcurrency || 1, this.replay) : 1,
+      },
       (rows) => finish(rows),
       (rows) => {
         if (this.jobs[slot] !== job) return;

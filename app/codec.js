@@ -54,7 +54,11 @@ export function pack(g) {
       continue;
     }
     const lines = [s, ...(s.lines?.slice(1) || [])];
-    words.push(lines.length + (s.stable ? 8 : 0) + (s.scoreStable ? 16 : 0));
+    // Bits 5 and 6 mark a separate leading preview and a book entry.
+    // 100/101 remain reserved for end positions.
+    words.push(lines.length | (s.stable ? 8 : 0) | (s.scoreStable ? 16 : 0) |
+      (s.preview ? 32 : 0) | (s.book ? 64 : 0) | (s.partial ? 128 : 0));
+    if (s.preview) lines.unshift(s.preview);
     for (const l of lines) {
       const pv = (l.pv || []).slice(0, 8);
       words.push(
@@ -68,6 +72,7 @@ export function pack(g) {
   return {
     ...meta,
     version: 2,
+    analysisRevision: 3,
     budgets: Uint8Array.from(budgets || []),
     moves: Uint16Array.from(moves, encodeMove),
     marks: new Uint32Array(marks),
@@ -82,7 +87,7 @@ export function unpack(raw) {
   for (let p = 0; p <= moves.length; p++) {
     const flag = a[at++];
     if (!flag) continue;
-    if (flag >= 100) {
+    if (flag === 100 || flag === 101) {
       scores[p] = {
         unit: "end",
         text: meta.reason,
@@ -91,20 +96,26 @@ export function unpack(raw) {
       continue;
     }
     const lines = [];
-    for (let i = 0; i < (flag & 7); i++) {
+    for (let i = 0; i < (flag & 7) + ((flag & 32) ? 1 : 0); i++) {
       const h = a[at++],
         score = a[at++] | (a[at++] << 16);
       const pv = Array.from(a.subarray(at, at + (h & 15)), decodeMove);
       at += pv.length;
       lines.push({ depth: h >> 5, unit: h & 16 ? "mate" : "cp", score, pv });
     }
+    const preview = flag & 32 ? lines.shift() : null;
     scores[p] = { ...lines[0], lines, stable: !!(flag & 8) };
+    if (preview) scores[p].preview = preview;
+    if (flag & 64) scores[p].book = true;
+    if (flag & 128) scores[p].partial = true;
     if (flag & 16) scores[p].scoreStable = true;
   }
   return {
     ...meta,
     scores,
-    budgets: Array.from(budgets || []),
+    // Revisit time-limited records from before first-PV previews.
+    budgets: Array.from(budgets || [], (v, i) =>
+      meta.analysisRevision === 3 || scores[i]?.stable ? v : 0),
     marks: Array.from(marks),
     moves: Array.from(moves, decodeMove),
   };

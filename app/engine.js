@@ -1,15 +1,17 @@
-importScripts("yaneuraou.mini.js");
+
 async function load(name) {
   const res = await fetch(name);
   if (!res.ok) throw Error(name);
   return new Uint8Array(await res.arrayBuffer());
 }
 let engine;
-async function init(book) {
+async function init(book, threads) {
+  const name = threads > 1 ? "mt" : "yaneuraou.mini";
+  importScripts(name + ".js");
   const [wasmBinary, nn, progress] = await Promise.all(
-    ["yaneuraou.mini.wasm", "nn.bin", "progress.bin"].map(load),
+    [name + ".wasm", "nn.bin", "progress.bin"].map(load),
   );
-  engine = await YaneuraOu_Mini({ wasmBinary });
+  engine = await YaneuraOu_Mini({ wasmBinary, mainScriptUrlOrBlob: new URL(name + ".js", location.href).href });
   engine.FS.mkdir("/eval");
   engine.FS.writeFile("/eval/nn.bin", nn);
   engine.FS.writeFile("/eval/progress.bin", progress);
@@ -33,13 +35,13 @@ async function init(book) {
   }
   engine.postMessage("usi");
   for (const option of [
-    "Threads value 1",
+    "Threads value " + threads,
     "USI_Hash value 16",
     "FV_SCALE value 24",
     "BookDir value /",
     book ? "BookFile value user_book1.db" : "BookFile value no_book",
     "BookMoves value 999",
-    "PvInterval value 120",
+    "PvInterval value 0",
   ])
     engine.postMessage("setoption name " + option);
   engine.postMessage("isready");
@@ -47,6 +49,6 @@ async function init(book) {
 }
 onmessage = ({ data }) => {
   if (data.init)
-    return init(data.book).catch((e) => postMessage("error " + e.message));
+    return init(data.book, data.threads).catch((e) => postMessage("error " + e.message));
   for (const cmd of data) engine.postMessage(cmd);
 };

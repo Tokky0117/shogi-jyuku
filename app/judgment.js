@@ -38,6 +38,7 @@ export function judge(g, p) {
     pending: true,
     label: "",
   };
+  if (before?.book || before?.partial || after?.book || after?.partial) return result;
   if (!complete(before) || before.unit === "end") return result;
   const lines = before.lines?.length ? before.lines : [before];
   const same = lines.find((r) => r.pv?.[0] === move);

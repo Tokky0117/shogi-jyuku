@@ -68,7 +68,7 @@
         <div class="preferences">
           <div id="offline" role="status"></div>
           <button id="download" disabled>
-            新ペタショックを保存（約161 MB）
+            新ペタショックを保存（約52 MB）
           </button>
           <a href="credits.html">ライセンスと出典　›</a>
         </div>
@@ -135,14 +135,14 @@
               <button id="next" aria-label="次の手">›</button>
             </div>
             <div class="row measure">
-              <span>先手の評価値 <strong id="score"></strong></span
+              <span><span id="scoreTitle">先手の評価値</span> <strong id="score"></strong></span
               ><button id="pins">要検討</button
               ><span id="pending" role="status"></span>
             </div>
             <canvas id="graph" aria-label="全局の評価値グラフ"></canvas>
             <div id="suggestions">
               <div class="row">
-                <span>候補手</span><span id="comment"></span>
+                <span id="candidateTitle">候補手</span><span id="comment"></span>
               </div>
               <div id="lines"></div>
             </div>
