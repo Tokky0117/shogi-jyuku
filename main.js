@@ -4446,51 +4446,140 @@ var restore = () => normalize(JSON.parse(localStorage.getItem(key) || "null"));
 function snapshot(game2) {
   localStorage.setItem(key, JSON.stringify(game2));
 }
-var db = new Promise((resolve, reject) => {
-  const request = indexedDB.open("shogi-jyuku", 3);
-  request.onupgradeneeded = ({ oldVersion }) => {
-    const database = request.result;
-    const index2 = oldVersion >= 2 ? request.transaction.objectStore("summary") : database.createObjectStore("summary", { keyPath: "id" });
-    if (!oldVersion) database.createObjectStore("history", { keyPath: "id" });
-    else {
-      const cursor = request.transaction.objectStore("history").openCursor();
+var connection;
+function open() {
+  if (connection) return connection;
+  const pending2 = new Promise((resolve, reject) => {
+    const request = indexedDB.open("shogi-jyuku", 3);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      for (const name of ["history", "summary"])
+        if (!db.objectStoreNames.contains(name))
+          db.createObjectStore(name, { keyPath: "id" });
+      const tx = request.transaction;
+      const cursor = tx.objectStore("history").openCursor();
       cursor.onsuccess = () => {
         const row = cursor.result;
         if (!row) return;
-        index2.put(summary(unpack(row.value)));
+        tx.objectStore("summary").put(summary(unpack(row.value)));
         row.continue();
       };
+    };
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onclose = db.onversionchange = () => {
+        if (connection === pending2) connection = void 0;
+        db.close();
+      };
+      resolve(db);
+    };
+  });
+  return connection = pending2;
+}
+async function transaction(mode, work) {
+  for (let attempt = 0; ; attempt++) {
+    const pending2 = open();
+    let db;
+    try {
+      db = await pending2;
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(["history", "summary"], mode);
+        let result;
+        tx.oncomplete = () => resolve(result);
+        tx.onabort = () => reject(tx.error || new Error("\u4FDD\u5B58\u4E2D\u65AD"));
+        try {
+          work(
+            tx.objectStore("history"),
+            tx.objectStore("summary"),
+            (value2) => {
+              result = value2;
+            }
+          );
+        } catch (error) {
+          tx.abort();
+          reject(error);
+        }
+      });
+    } catch (error) {
+      if (connection === pending2) connection = void 0;
+      db?.close();
+      if (attempt || !["InvalidStateError", "UnknownError", "AbortError"].includes(error.name))
+        throw error;
     }
-  };
-  request.onerror = () => reject(request.error);
-  request.onsuccess = () => {
-    request.result.onversionchange = () => request.result.close();
-    resolve(request.result);
+  }
+}
+async function archive(game2, pendingOnly = false) {
+  const data = pack(game2), info = summary(game2);
+  await transaction("readwrite", (history2, index2) => {
+    function write() {
+      history2.put(data);
+      index2.put(info);
+    }
+    if (!pendingOnly) return write();
+    const exists = history2.getKey(data.id);
+    exists.onsuccess = () => {
+      if (exists.result === void 0) write();
+    };
+  });
+  try {
+    if (restore()?.id === data.id) localStorage.removeItem(key);
+  } catch {
+  }
+}
+var loadGame = (id) => transaction("readonly", (history2, _, done) => {
+  const request = history2.get(id);
+  request.onsuccess = () => done(unpack(request.result));
+});
+var list = () => transaction("readwrite", (history2, index2, done) => {
+  const keys = history2.getAllKeys(), rows = index2.getAll();
+  rows.onsuccess = () => {
+    const byId = new Map(rows.result.map((row) => [row.id, row]));
+    const games = [];
+    let missing = 0;
+    const finish2 = () => done(games.sort((a, b) => b.finished - a.finished));
+    for (const id of keys.result) {
+      const row = byId.get(id);
+      if (row && Array.isArray(row.problems) && row.finished) games.push(row);
+      else {
+        missing++;
+        const request = history2.get(id);
+        request.onsuccess = () => {
+          const info = summary(unpack(request.result));
+          index2.put(info);
+          games.push(info);
+          if (!--missing) finish2();
+        };
+      }
+    }
+    if (!missing) finish2();
   };
 });
-async function archive(game2) {
-  const data = pack(game2), info = summary(game2);
-  const database = await db;
-  await new Promise((resolve, reject) => {
-    const tx = database.transaction(["history", "summary"], "readwrite");
-    tx.oncomplete = resolve;
-    tx.onabort = () => reject(tx.error);
-    tx.objectStore("history").put(data);
-    tx.objectStore("summary").put(info);
+var backup = () => transaction("readonly", (history2, _, done) => {
+  const request = history2.getAll();
+  request.onsuccess = () => done({
+    format: "shogi-jyuku-1",
+    games: request.result.map(unpack)
   });
-  if (restore()?.id === data.id) localStorage.removeItem(key);
-}
-async function read2(store, id) {
-  const database = await db;
-  return new Promise((resolve, reject) => {
-    const source = database.transaction(store).objectStore(store);
-    const request = id === void 0 ? source.getAll() : source.get(id);
-    request.onerror = () => reject(request.error);
-    request.onsuccess = () => resolve(request.result);
+});
+function mergeGames(games) {
+  const rows = games.map((g) => [pack(g), summary(g)]);
+  return transaction("readwrite", (history2, index2, done) => {
+    const keys = history2.getAllKeys();
+    keys.onsuccess = () => {
+      const ids = new Set(keys.result);
+      let count = 0;
+      for (const [game2, info] of rows) {
+        if (ids.has(game2.id)) continue;
+        history2.add(game2);
+        index2.put(info);
+        ids.add(game2.id);
+        count++;
+      }
+      done(count);
+    };
   });
 }
-var loadGame = async (id) => unpack(await read2("history", id));
-var list = async () => (await read2("summary")).sort((a, b) => b.finished - a.finished);
 
 // app/analysis.js
 var value = (r) => r.unit === "cp" ? r.score : Math.sign(r.score) * 1e5;
@@ -5639,8 +5728,21 @@ function orient(color) {
   for (const c of ["black", "white"])
     $(c).setAttribute("aria-pressed", c === side);
 }
-function start() {
+async function start() {
+  navigator.storage?.persist?.().catch(() => {
+  });
   const saved = restore();
+  if (saved?.result) {
+    $("start").disabled = true;
+    try {
+      await archive(saved, true);
+    } catch {
+      return notice("\u524D\u306E\u68CB\u8B5C\u3092\u4FDD\u5B58\u3067\u304D\u306A\u3044\u305F\u3081\u958B\u59CB\u3067\u304D\u307E\u305B\u3093");
+    } finally {
+      $("start").disabled = false;
+    }
+    if (screen !== "setup" || restore()) return;
+  }
   if (!saved || saved.result) {
     try {
       snapshot({
@@ -5874,6 +5976,9 @@ async function finish(winner, reason) {
     };
   try {
     snapshot(g);
+  } catch {
+  }
+  try {
     await archive(g);
   } catch {
     notice("\u68CB\u8B5C\u306E\u4FDD\u5B58\u306B\u5931\u6557\u3057\u307E\u3057\u305F");
@@ -6285,9 +6390,61 @@ document.addEventListener("visibilitychange", () => {
   } else remaining?.focus(-1, false);
 });
 window.addEventListener("pagehide", () => save());
+$("exportGames").onclick = async () => {
+  try {
+    const data = await backup();
+    if (!data.games.length) return notice("\u66F8\u304D\u51FA\u305B\u308B\u68CB\u8B5C\u304C\u3042\u308A\u307E\u305B\u3093");
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data)], {
+      type: "application/json"
+    }));
+    const link = node("a");
+    link.href = url;
+    link.download = "shogi-jyuku-" + Date.now() + ".json";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 6e4);
+  } catch {
+    notice("\u68CB\u8B5C\u3092\u66F8\u304D\u51FA\u305B\u307E\u305B\u3093\u3067\u3057\u305F");
+  }
+};
+function validateGame(g) {
+  const move = (s) => typeof s === "string" && /^(?:[1-9][a-i][1-9][a-i]\+?|[PLNSGBR]\*[1-9][a-i])$/.test(s);
+  const ply = (n) => Number.isInteger(n) && n >= 0 && n <= g.moves.length;
+  const line = (l) => Number.isInteger(l.score) && Math.abs(l.score) <= 2147483647 && ["cp", "mate"].includes(l.unit) && Number.isInteger(l.depth) && l.depth >= 0 && l.depth < 2048 && Array.isArray(l.pv) && l.pv.every(move);
+  if (typeof g.id !== "string" || !/^[\w-]{1,128}$/.test(g.id) || !["\u52DD\u3061", "\u8CA0\u3051", "\u5F15\u304D\u5206\u3051"].includes(g.result) || !["black", "white"].includes(g.side) || !Number.isSafeInteger(g.finished) || !Number.isInteger(g.level) || !levels[g.level] || g.rival != null && (!Number.isInteger(g.rival) || !rivals[g.rival]) || g.book != null && typeof g.book !== "string" || typeof g.reason !== "string" || !Array.isArray(g.moves) || !g.moves.every(move) || !Array.isArray(g.marks) || !g.marks.every(ply) || g.budgets != null && (!Array.isArray(g.budgets) || !g.budgets.every((n) => Number.isInteger(n) && n >= 0 && n <= 255)))
+    throw Error();
+  for (const [p, s] of Object.entries(g.scores)) {
+    if (!ply(+p) || String(+p) !== p) throw Error();
+    if (s.unit === "end" && Math.abs(s.score) === 1) continue;
+    if (!line(s) || s.preview && !line(s.preview) || s.lines && (!Array.isArray(s.lines) || s.lines.length > 3 || !s.lines.every(line)))
+      throw Error();
+  }
+  buildRecord(g);
+}
+$("importGames").onclick = () => $("gameFile").click();
+$("gameFile").onchange = async (event) => {
+  const file = event.target.files[0];
+  if (!file) return;
+  event.target.value = "";
+  let data;
+  try {
+    data = JSON.parse(await file.text());
+    if (data.format !== "shogi-jyuku-1" || !Array.isArray(data.games)) throw Error();
+    data.games.forEach(validateGame);
+  } catch {
+    return notice("\u5C06\u68CB\u587E\u306E\u68CB\u8B5C\u30D5\u30A1\u30A4\u30EB\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044");
+  }
+  try {
+    const count = await mergeGames(data.games);
+    notice(count ? count + "\u5C40\u3092\u8FFD\u52A0\u3057\u307E\u3057\u305F" : "\u8FFD\u52A0\u3059\u308B\u68CB\u8B5C\u306F\u3042\u308A\u307E\u305B\u3093");
+  } catch {
+    notice("\u68CB\u8B5C\u3092\u4FDD\u5B58\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F");
+  }
+};
 async function init() {
   const saved = restore();
-  if (saved?.result) await archive(saved);
+  if (saved?.result) await archive(saved, true);
   if (saved && !saved.result && !location.hash) navigate("live", {}, true);
   else routePage();
 }
