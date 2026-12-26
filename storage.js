@@ -10,7 +10,7 @@ let connection;
 function open() {
   if (connection) return connection;
   const pending = new Promise((resolve, reject) => {
-    const request = indexedDB.open("shogi-jyuku", 3);
+    const request = indexedDB.open("shogi-jyuku", 4);
     request.onupgradeneeded = () => {
       const db = request.result;
       for (const name of ["history", "summary"])

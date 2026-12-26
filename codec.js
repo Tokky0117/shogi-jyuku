@@ -41,7 +41,7 @@ export function summary(g) {
 // Each move takes two bytes. Preserve signed evaluations, mate type, depth,
 // convergence state and variable-length lines without duplicating positions.
 export function pack(g) {
-  const { moves, marks, scores, drafts, budgets, ...meta } = g;
+  const { moves, marks, scores, drafts, budgets, inherited, ...meta } = g;
   const words = [];
   for (let ply = 0; ply <= moves.length; ply++) {
     const s = scores[ply];
@@ -69,10 +69,14 @@ export function pack(g) {
       );
     }
   }
+  const inheritedWords = [];
+  for (const [p, r] of Object.entries(inherited || {}))
+    inheritedWords.push(+p, r.score, r.depth, (r.unit === "mate" ? 1 : 0) | (r.book ? 2 : 0) | (r.stable ? 4 : 0));
   return {
     ...meta,
     version: 2,
-    analysisRevision: 3,
+    analysisRevision: 4,
+    ...(inheritedWords.length ? { inheritedValues: Int32Array.from(inheritedWords) } : {}),
     budgets: Uint8Array.from(budgets || []),
     moves: Uint16Array.from(moves, encodeMove),
     marks: new Uint32Array(marks),
@@ -81,7 +85,7 @@ export function pack(g) {
 }
 export function unpack(raw) {
   if (!raw || raw.version !== 2) return normalize(raw);
-  const { version, analysis: a, moves, marks, budgets, ...meta } = raw;
+  const { version, analysis: a, moves, marks, budgets, inheritedValues, ...meta } = raw;
   const scores = {};
   let at = 0;
   for (let p = 0; p <= moves.length; p++) {
@@ -110,12 +114,18 @@ export function unpack(raw) {
     if (flag & 128) scores[p].partial = true;
     if (flag & 16) scores[p].scoreStable = true;
   }
+  const inherited = {};
+  for (let i = 0; i + 3 < (inheritedValues?.length || 0); i += 4) {
+    const [ply, score, depth, flags] = inheritedValues.subarray(i, i + 4);
+    inherited[ply] = { score, depth, unit: flags & 1 ? "mate" : "cp", book: !!(flags & 2), stable: !!(flags & 4) };
+  }
   return {
     ...meta,
     scores,
+    ...(Object.keys(inherited).length ? { inherited } : {}),
     // Revisit time-limited records from before first-PV previews.
     budgets: Array.from(budgets || [], (v, i) =>
-      meta.analysisRevision === 3 || scores[i]?.stable ? v : 0),
+      meta.analysisRevision >= 3 || scores[i]?.stable ? v : 0),
     marks: Array.from(marks),
     moves: Array.from(moves, decodeMove),
   };

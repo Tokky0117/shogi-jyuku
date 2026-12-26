@@ -8,10 +8,55 @@ const k = 600,
   gap = 5;
 export const expected = (score) => 100 / (1 + Math.exp(-score / k));
 const mate = (r) => r?.unit === "mate" || r?.unit === "end";
-const settled = (r) =>
-  r?.unit === "end" || (r?.stable && r.depth >= 12 && !r.bound && !!r.pv?.[0]);
-const complete = (r) =>
-  r?.score != null && Number.isFinite(r.score) && (r.unit === "cp" || mate(r));
+// Book DB stores raw cp integers; a special/unknown extreme value is not
+// proof of mate. Never use it as ordinary cp until its meaning is verified.
+export const validBookValue = (r) =>
+  r?.unit === "cp" && Number.isInteger(r.score) && Math.abs(r.score) < 30000;
+export const validBookSet = (s) => {
+  const lines = s?.lines || [];
+  return !!s?.book && !s.partial && lines.length > 0 &&
+    validBookValue(s) && lines.every(r => validBookValue(r) && r.pv?.[0] && !r.bound) &&
+    new Set(lines.map(r => r.pv[0])).size === lines.length &&
+    lines[0].score === s.score && lines[0].pv[0] === s.pv?.[0];
+};
+export const complete = (r) =>
+  r?.score != null && Number.isFinite(r.score) && !r.bound &&
+  (r.unit === "cp" || (mate(r) && r.score !== 0)) &&
+  (!r.book || validBookValue(r));
+export const settled = (r) =>
+  complete(r) && !r.inherited &&
+  (r.unit === "end" || validBookSet(r) ||
+   (!r.book && !r.partial && r.stable && r.depth >= 12 && !!r.pv?.[0]));
+
+// Independent inherited position value, never a candidate list for this ply.
+// A direct result (or its newest first-PV preview) supersedes the inherited value.
+export function positionValue(g, ply) {
+  const direct = g.scores[ply];
+  const row = direct?.preview || direct;
+  if (complete(row) && (!direct?.book || validBookSet(direct)))
+    return direct?.preview ? { ...row, partial: true } : row;
+  const inherited = g.inherited?.[ply];
+  return complete(inherited) ? { ...inherited, inherited: true } : undefined;
+}
+
+export function reuseCandidateValue(g, ply) {
+  if (ply < 1 || ply > g.moves.length || complete(g.scores[ply]) &&
+      (!g.scores[ply].book || validBookSet(g.scores[ply]))) return false;
+  const before = g.scores[ply - 1];
+  if (!complete(before) || before?.unit === "end" ||
+      (before.book && !validBookSet(before))) return false;
+  const row = (before.lines || [before]).find(r =>
+    r.pv?.[0] === g.moves[ply - 1] && complete(r) && r.depth === before.depth);
+  if (!row) return false;
+  // A mate distance is relative to the old root. Keep the direction, but do
+  // not present that old distance as the new root's exact mate distance.
+  const inherited = { unit: row.unit, score: row.unit === "mate" ? Math.sign(row.score) : row.score,
+    depth: row.depth, book: !!before.book, stable: !!before.stable };
+  g.inherited ??= {};
+  if (JSON.stringify(g.inherited[ply]) === JSON.stringify(inherited)) return false;
+  g.inherited[ply] = inherited;
+  return true;
+}
 
 // Exclude recaptures, but allow capturing a piece just advanced or dropped.
 function recapture(moves, p) {
@@ -32,13 +77,13 @@ export function judge(g, p) {
   const sign = g.side === "black" ? 1 : -1;
   const move = g.moves[p - 1],
     before = g.scores[p - 1],
-    after = g.scores[p];
+    after = positionValue(g, p);
   const result = {
     matched: before?.pv?.[0] === move,
     pending: true,
     label: "",
   };
-  if (before?.book || before?.partial || after?.book || after?.partial) return result;
+  if (before?.partial || (before?.book && !validBookSet(before))) return result;
   if (!complete(before) || before.unit === "end") return result;
   const lines = before.lines?.length ? before.lines : [before];
   const same = lines.find((r) => r.pv?.[0] === move);
@@ -48,7 +93,7 @@ export function judge(g, p) {
     lines.every(
       (r) => complete(r) && !r.bound && r.depth === before.depth && r.pv?.[0],
     ) && new Set(lines.map((r) => r.pv[0])).size === lines.length;
-  const withinDepth = Math.abs(before.depth - after?.depth) <= 6;
+  const withinDepth = !!(before.book || after?.book || Math.abs(before.depth - after?.depth) <= 6);
   const comparable =
     played === same ||
     (settled(after) && (after.unit === "end" || withinDepth));
@@ -77,7 +122,8 @@ export function judge(g, p) {
       withinDepth &&
       delta >= bad + 2 * spread + near &&
       [before, after].every(
-        (r) => r.scoreStable && !r.bound && r.depth >= 14 && r.pv?.[0],
+        (r) => r && !r.inherited && (validBookSet(r) ||
+          (r.scoreStable && !r.bound && r.depth >= 14 && r.pv?.[0])),
       )
     )
       ready = true;

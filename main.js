@@ -3902,8 +3902,39 @@ var near = 1;
 var gap = 5;
 var expected = (score) => 100 / (1 + Math.exp(-score / k));
 var mate = (r) => r?.unit === "mate" || r?.unit === "end";
-var settled = (r) => r?.unit === "end" || r?.stable && r.depth >= 12 && !r.bound && !!r.pv?.[0];
-var complete = (r) => r?.score != null && Number.isFinite(r.score) && (r.unit === "cp" || mate(r));
+var validBookValue = (r) => r?.unit === "cp" && Number.isInteger(r.score) && Math.abs(r.score) < 3e4;
+var validBookSet = (s) => {
+  const lines2 = s?.lines || [];
+  return !!s?.book && !s.partial && lines2.length > 0 && validBookValue(s) && lines2.every((r) => validBookValue(r) && r.pv?.[0] && !r.bound) && new Set(lines2.map((r) => r.pv[0])).size === lines2.length && lines2[0].score === s.score && lines2[0].pv[0] === s.pv?.[0];
+};
+var complete = (r) => r?.score != null && Number.isFinite(r.score) && !r.bound && (r.unit === "cp" || mate(r) && r.score !== 0) && (!r.book || validBookValue(r));
+var settled = (r) => complete(r) && !r.inherited && (r.unit === "end" || validBookSet(r) || !r.book && !r.partial && r.stable && r.depth >= 12 && !!r.pv?.[0]);
+function positionValue(g, ply) {
+  const direct = g.scores[ply];
+  const row = direct?.preview || direct;
+  if (complete(row) && (!direct?.book || validBookSet(direct)))
+    return direct?.preview ? { ...row, partial: true } : row;
+  const inherited = g.inherited?.[ply];
+  return complete(inherited) ? { ...inherited, inherited: true } : void 0;
+}
+function reuseCandidateValue(g, ply) {
+  if (ply < 1 || ply > g.moves.length || complete(g.scores[ply]) && (!g.scores[ply].book || validBookSet(g.scores[ply]))) return false;
+  const before = g.scores[ply - 1];
+  if (!complete(before) || before?.unit === "end" || before.book && !validBookSet(before)) return false;
+  const row = (before.lines || [before]).find((r) => r.pv?.[0] === g.moves[ply - 1] && complete(r) && r.depth === before.depth);
+  if (!row) return false;
+  const inherited = {
+    unit: row.unit,
+    score: row.unit === "mate" ? Math.sign(row.score) : row.score,
+    depth: row.depth,
+    book: !!before.book,
+    stable: !!before.stable
+  };
+  g.inherited ??= {};
+  if (JSON.stringify(g.inherited[ply]) === JSON.stringify(inherited)) return false;
+  g.inherited[ply] = inherited;
+  return true;
+}
 function recapture(moves, p) {
   if (p < 2) return false;
   const previous = moves[p - 2], to = moves[p - 1].slice(2, 4);
@@ -3918,13 +3949,13 @@ function judge(g, p) {
   if (p < 1 || p > g.moves.length || p % 2 !== (g.side === "black" ? 1 : 0))
     return;
   const sign = g.side === "black" ? 1 : -1;
-  const move = g.moves[p - 1], before = g.scores[p - 1], after = g.scores[p];
+  const move = g.moves[p - 1], before = g.scores[p - 1], after = positionValue(g, p);
   const result = {
     matched: before?.pv?.[0] === move,
     pending: true,
     label: ""
   };
-  if (before?.book || before?.partial || after?.book || after?.partial) return result;
+  if (before?.partial || before?.book && !validBookSet(before)) return result;
   if (!complete(before) || before.unit === "end") return result;
   const lines2 = before.lines?.length ? before.lines : [before];
   const same = lines2.find((r) => r.pv?.[0] === move);
@@ -3933,7 +3964,7 @@ function judge(g, p) {
   const valid = lines2.every(
     (r) => complete(r) && !r.bound && r.depth === before.depth && r.pv?.[0]
   ) && new Set(lines2.map((r) => r.pv[0])).size === lines2.length;
-  const withinDepth = Math.abs(before.depth - after?.depth) <= 6;
+  const withinDepth = !!(before.book || after?.book || Math.abs(before.depth - after?.depth) <= 6);
   const comparable = played === same || settled(after) && (after.unit === "end" || withinDepth);
   let ready = valid && settled(before) && comparable;
   const points = (r) => expected(sign * r.score);
@@ -3952,7 +3983,7 @@ function judge(g, p) {
     const delta = result.loss = points(before) - points(played);
     if (delta < -3) return result;
     if (!same && valid && withinDepth && delta >= bad + 2 * spread + near && [before, after].every(
-      (r) => r.scoreStable && !r.bound && r.depth >= 14 && r.pv?.[0]
+      (r) => r && !r.inherited && (validBookSet(r) || r.scoreStable && !r.bound && r.depth >= 14 && r.pv?.[0])
     ))
       ready = true;
     const second = lines2[1];
@@ -4013,7 +4044,7 @@ function summary(g) {
   };
 }
 function pack(g) {
-  const { moves, marks, scores, drafts, budgets, ...meta } = g;
+  const { moves, marks, scores, drafts, budgets, inherited, ...meta } = g;
   const words = [];
   for (let ply = 0; ply <= moves.length; ply++) {
     const s = scores[ply];
@@ -4038,10 +4069,14 @@ function pack(g) {
       );
     }
   }
+  const inheritedWords = [];
+  for (const [p, r] of Object.entries(inherited || {}))
+    inheritedWords.push(+p, r.score, r.depth, (r.unit === "mate" ? 1 : 0) | (r.book ? 2 : 0) | (r.stable ? 4 : 0));
   return {
     ...meta,
     version: 2,
-    analysisRevision: 3,
+    analysisRevision: 4,
+    ...inheritedWords.length ? { inheritedValues: Int32Array.from(inheritedWords) } : {},
     budgets: Uint8Array.from(budgets || []),
     moves: Uint16Array.from(moves, encodeMove),
     marks: new Uint32Array(marks),
@@ -4050,7 +4085,7 @@ function pack(g) {
 }
 function unpack(raw) {
   if (!raw || raw.version !== 2) return normalize(raw);
-  const { version, analysis: a, moves, marks, budgets, ...meta } = raw;
+  const { version, analysis: a, moves, marks, budgets, inheritedValues, ...meta } = raw;
   const scores = {};
   let at = 0;
   for (let p = 0; p <= moves.length; p++) {
@@ -4078,11 +4113,17 @@ function unpack(raw) {
     if (flag & 128) scores[p].partial = true;
     if (flag & 16) scores[p].scoreStable = true;
   }
+  const inherited = {};
+  for (let i = 0; i + 3 < (inheritedValues?.length || 0); i += 4) {
+    const [ply, score, depth, flags] = inheritedValues.subarray(i, i + 4);
+    inherited[ply] = { score, depth, unit: flags & 1 ? "mate" : "cp", book: !!(flags & 2), stable: !!(flags & 4) };
+  }
   return {
     ...meta,
     scores,
+    ...Object.keys(inherited).length ? { inherited } : {},
     // Revisit time-limited records from before first-PV previews.
-    budgets: Array.from(budgets || [], (v, i) => meta.analysisRevision === 3 || scores[i]?.stable ? v : 0),
+    budgets: Array.from(budgets || [], (v, i) => meta.analysisRevision >= 3 || scores[i]?.stable ? v : 0),
     marks: Array.from(marks),
     moves: Array.from(moves, decodeMove)
   };
@@ -4450,7 +4491,7 @@ var connection;
 function open() {
   if (connection) return connection;
   const pending2 = new Promise((resolve, reject) => {
-    const request = indexedDB.open("shogi-jyuku", 3);
+    const request = indexedDB.open("shogi-jyuku", 4);
     request.onupgradeneeded = () => {
       const db = request.result;
       for (const name of ["history", "summary"])
@@ -4630,8 +4671,11 @@ var Analyst = class {
     this.paused = true;
   }
   stop(i) {
-    this.runners[i].stop();
+    const job = this.jobs[i];
     this.jobs[i] = null;
+    clearTimeout(job?.bookTimer);
+    this.runners[i].stop();
+    job?.resolve();
   }
   pause() {
     this.paused = true;
@@ -4663,7 +4707,7 @@ var Analyst = class {
       }
     }
     const seconds = (p) => urgent.has(p) || replay && p === ply ? 30 : 5;
-    const needed = (p) => (!g.scores[p]?.stable || recheck.has(p)) && g.scores[p]?.unit !== "end" && Math.max(this.attempts.get(p) || 0, g.budgets[p] || 0) < seconds(p);
+    const needed = (p) => !validBookSet(g.scores[p]) && (!g.scores[p]?.stable || recheck.has(p)) && g.scores[p]?.unit !== "end" && Math.max(this.attempts.get(p) || 0, g.budgets[p] || 0) < seconds(p);
     if (ply >= 0 && !this.jobs[0] && needed(ply))
       this.start(0, ply, seconds(ply));
     if (this.jobs[1]) return;
@@ -4677,14 +4721,19 @@ var Analyst = class {
   start(slot, ply, seconds) {
     const g = this.g, runner = this.runners[slot], test = new Stability();
     const job = this.jobs[slot] = { ply, seconds };
+    job.done = new Promise((resolve) => {
+      job.resolve = resolve;
+    });
+    const deadline = performance.now() + seconds * 1e3;
     const count = this.count(ply, g);
     const position = "position startpos" + (ply ? " moves " + g.moves.slice(0, ply).join(" ") : "");
     const finish2 = (rows = [], stable = false) => {
       if (this.jobs[slot] !== job) return;
+      record2(rows, stable);
       this.stop(slot);
       this.attempts.set(ply, seconds);
-      record2(rows, stable);
-      if (rows.length && g.scores[ply] && !g.scores[ply].book) g.budgets[ply] = seconds;
+      if (rows.length && g.scores[ply] && !g.scores[ply].book)
+        g.budgets[ply] = Math.max(g.budgets[ply] || 0, Math.floor(seconds));
       this.schedule();
       this.update(ply, true);
     };
@@ -4698,7 +4747,8 @@ var Analyst = class {
       }));
       if (!lines2.length) return;
       const old = g.scores[ply];
-      if (old?.unit === "end" || old?.stable && !stable) return;
+      if (old?.unit === "end" || validBookSet(old) || old?.stable && !stable) return;
+      if (g.inherited) delete g.inherited[ply];
       const first = lines2[0];
       if (!stable && old && first.depth < old.depth) return;
       if (lines2.length !== count || new Set(lines2.map((l) => l.pv[0])).size !== count) {
@@ -4713,39 +4763,117 @@ var Analyst = class {
       if (!stable && old?.preview?.depth > first.depth) next.preview = old.preview;
       if (test.scoreStable(rows[0])) next.scoreStable = true;
     }
-    if (!count) {
-      queueMicrotask(() => finish2());
-      return;
-    }
-    if (this.book && !g.scores[ply]) {
-      this.book(ply, g).then((entries) => {
-        if (this.jobs[slot] !== job || g.scores[ply] || !entries.length) return;
-        const lines2 = entries.slice(0, count).map((r) => ({
-          ...r,
-          score: r.score * (ply % 2 ? -1 : 1)
+    const search = () => {
+      if (this.jobs[slot] !== job) return;
+      const remaining2 = deadline - performance.now();
+      if (remaining2 <= 0 || !count) return finish2();
+      runner.run(
+        position,
+        {
+          count,
+          analysis: true,
+          threads: slot === 0 ? threadCount(globalThis.navigator?.hardwareConcurrency || 1, this.replay) : 1
+        },
+        (rows) => finish2(rows),
+        (rows) => {
+          if (this.jobs[slot] !== job) return;
+          if (test.accept(rows, count)) return finish2(rows, true);
+          record2(rows);
+          this.update(ply, false);
+        },
+        () => finish2(),
+        remaining2
+      );
+    };
+    if (!count) queueMicrotask(() => finish2());
+    else if (this.book) {
+      let decided = false;
+      const receive = (entries = []) => {
+        if (decided || this.jobs[slot] !== job) return;
+        decided = true;
+        clearTimeout(job.bookTimer);
+        entries = Array.isArray(entries) ? entries : [];
+        const lines2 = entries.slice(0, count).filter((r) => r?.pv?.[0]).map((r) => ({
+          unit: r.unit,
+          depth: r.depth,
+          score: r.score * (ply % 2 ? -1 : 1),
+          pv: r.pv.slice(0, 8)
         }));
-        g.scores[ply] = { ...lines2[0], lines: lines2, book: true, stable: false };
-        this.update(ply, false);
-      }).catch(() => {
-      });
+        const result = { ...lines2[0], lines: lines2, book: true, stable: false };
+        if (lines2.length && entries.slice(0, count).every(validBookValue) && validBookSet(result)) {
+          g.scores[ply] = result;
+          if (g.inherited) delete g.inherited[ply];
+          finish2();
+        } else search();
+      };
+      job.bookTimer = setTimeout(receive, Math.max(0, Math.min(1500, deadline - performance.now())));
+      try {
+        Promise.resolve(this.book(ply, g)).then(receive, () => receive());
+      } catch {
+        receive();
+      }
+    } else search();
+    return job;
+  }
+};
+var LiveAnalyst = class extends Analyst {
+  phase = 0;
+  schedule() {
+  }
+  pause() {
+    this.phase++;
+    super.pause();
+  }
+  inherit(ply) {
+    if (reuseCandidateValue(this.g, ply)) this.update(ply, false);
+  }
+  playerTurn(ply) {
+    this.phase++;
+    this.stop(0);
+    this.ply = ply;
+    this.replay = false;
+    this.paused = false;
+    this.inherit(ply);
+    if (!settled(this.g.scores[ply]) && Math.max(this.g.budgets[ply] || 0, this.attempts.get(ply) || 0) < 5)
+      this.start(0, ply, 5);
+  }
+  async cpuTurn(ply, deadline) {
+    const phase = ++this.phase;
+    this.ply = ply;
+    this.replay = false;
+    this.paused = false;
+    const active = () => this.phase === phase && !this.paused;
+    const before = ply - 1;
+    const left = () => Math.max(0, deadline - performance.now());
+    const wait = async (job, limit) => {
+      if (!job) return;
+      let timer;
+      await Promise.race([job.done, new Promise((resolve) => {
+        timer = setTimeout(resolve, limit);
+      })]);
+      clearTimeout(timer);
+      if (active() && this.jobs[0] === job) this.stop(0);
+    };
+    try {
+      if (this.jobs[0] && this.jobs[0].ply !== before) this.stop(0);
+      if (before >= 0 && ply % 2 === (this.g.side === "black" ? 1 : 0)) {
+        const beforeDeadline = performance.now() + Math.min(5e3, left() / 2);
+        const beforeLeft = () => Math.max(0, beforeDeadline - performance.now());
+        if (this.jobs[0]) await wait(this.jobs[0], beforeLeft());
+        if (active() && !settled(this.g.scores[before]) && beforeLeft() >= 200)
+          await wait(this.start(0, before, beforeLeft() / 1e3), beforeLeft());
+      }
+      if (!active()) return;
+      this.inherit(ply);
+      if (!settled(this.g.scores[ply]) && left() >= 100)
+        await wait(this.start(0, ply, Math.min(5e3, left()) / 1e3), left());
+    } finally {
+      if (active()) {
+        this.stop(0);
+        if (this.runners[0].state !== "idle") this.runners[0].dispose?.();
+        this.update(ply, true);
+      }
     }
-    runner.run(
-      position,
-      {
-        count,
-        analysis: true,
-        threads: slot === 0 ? threadCount(globalThis.navigator?.hardwareConcurrency || 1, this.replay) : 1
-      },
-      (rows) => finish2(rows),
-      (rows) => {
-        if (this.jobs[slot] !== job) return;
-        if (test.accept(rows, count)) return finish2(rows, true);
-        record2(rows);
-        this.update(ply, false);
-      },
-      () => finish2(),
-      seconds * 1e3
-    );
   }
 };
 
@@ -5789,7 +5917,7 @@ function resume(data) {
   $("name").textContent = about(game);
   $("opening").textContent = strategyName(game.book);
   if (moving && !actor) blink();
-  analyst = new Analyst(game, update, analysisOptions);
+  analyst = new LiveAnalyst(game, update, analysisOptions);
   advance();
 }
 function select(from) {
@@ -5881,14 +6009,16 @@ function drawBoard() {
 function play(move) {
   if (screen === "tasks") return answer(move);
   if (!ongoing() || !record.append(move)) return;
+  const since = performance.now();
   game.moves.push(move.usi);
   index = game.moves.length;
+  reuseCandidateValue(game, index);
   selection = null;
   options = [];
   save();
-  advance();
+  advance(since);
 }
-function advance() {
+function advance(since = performance.now()) {
   const p = record.position;
   if (record.repetition) {
     const loser = record.perpetualCheck;
@@ -5901,62 +6031,67 @@ function advance() {
     return finish(reverseColor(p.color), p.checked ? "\u8A70\u307F" : "\u5408\u6CD5\u624B\u306A\u3057");
   if (judgeJishogiDeclaration("general27", p, p.color) === "win")
     return finish(p.color, "\u5165\u7389\u5BA3\u8A00\u52DD\u3061");
-  analyst.focus(index, false);
+  if (human()) analyst.playerTurn(index);
   render();
   reactToMove();
-  if (!human()) cpuTurn();
+  if (!human()) cpuTurn(since);
 }
-async function cpuTurn() {
+async function cpuTurn(since) {
   const token = ++epoch;
   const p = record.position;
-  const since = performance.now();
-  function respond(usi) {
-    if (epoch !== token) return;
-    if (usi === "resign") return finish(game.side, "CPU\u6295\u4E86");
-    if (usi === "win") return finish(p.color, "\u5165\u7389\u5BA3\u8A00\u52DD\u3061");
-    const m = p.createMoveByUSI(usi);
-    if (m && p.isValidMove(m)) play(m);
-    else error();
-  }
-  function error() {
-    if (epoch !== token) return;
-    notice(
-      "CPU\u306E\u601D\u8003\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002\u518D\u8AAD\u307F\u8FBC\u307F\u3059\u308B\u3068\u3053\u306E\u5C40\u9762\u304B\u3089\u518D\u958B\u3067\u304D\u307E\u3059\u3002"
-    );
-  }
-  const priority = strategyMove(game.book, p.sfen);
-  let base;
-  if (game.book !== "none" && !priority) {
-    try {
-      const moves = await Promise.race([
-        lookup(p, "peta"),
-        new Promise((_, reject) => setTimeout(reject, 1500))
-      ]);
-      base = moves[0]?.pv[0];
-    } catch {
-      if (epoch === token) notice("\u5B9A\u8DE1\u3092\u53D6\u5F97\u3067\u304D\u306A\u3044\u305F\u3081\u901A\u5E38\u63A2\u7D22\u3092\u4F7F\u3044\u307E\u3059\u3002");
+  const evaluator = analyst;
+  const level = game.level;
+  const valid = () => epoch === token && screen === "live" && ongoing();
+  const evaluation = evaluator.cpuTurn(index, since + 9700);
+  const decide = async () => {
+    const priority = strategyMove(game.book, p.sfen);
+    let base;
+    if (game.book !== "none" && !priority) {
+      let timer;
+      try {
+        const moves = await Promise.race([
+          lookup(p, "peta"),
+          new Promise((_, reject) => {
+            timer = setTimeout(reject, Math.max(0, Math.min(1500, since + 9800 - performance.now())));
+          })
+        ]);
+        const row = moves[0];
+        if (row) base = { move: row.pv[0], score: row.score };
+      } catch {
+        if (valid()) notice("\u5B9A\u8DE1\u3092\u53D6\u5F97\u3067\u304D\u306A\u3044\u305F\u3081\u901A\u5E38\u63A2\u7D22\u3092\u4F7F\u3044\u307E\u3059\u3002");
+      } finally {
+        clearTimeout(timer);
+      }
     }
-  }
-  if (epoch !== token) return;
-  const settings = opponent(game.level);
-  if (priority || base) {
-    settings.book = { sfen: p.getSFEN(index + 1), priority, base };
-    settings.count = 1;
-  }
-  cpu.run(
-    positionCommand(index),
-    settings,
-    (rows, best) => {
-      const move = choose(rows, best, game.level);
-      setTimeout(
-        () => respond(move),
-        Math.max(0, 520 - (performance.now() - since))
-      );
-    },
-    null,
-    error,
-    Math.max(1, 9800 - (performance.now() - since))
-  );
+    if (!valid()) return;
+    const settings = opponent(level);
+    if (priority || base) {
+      settings.book = { sfen: p.getSFEN(index + 1), priority, base };
+      settings.count = 1;
+    }
+    return new Promise((resolve) => cpu.run(
+      positionCommand(index),
+      settings,
+      (rows, best) => resolve(choose(rows, best, level)),
+      null,
+      () => resolve(void 0),
+      Math.max(1, 9800 - (performance.now() - since))
+    ));
+  };
+  const [usi] = await Promise.all([decide().catch(() => {
+    if (valid()) cpu.stop();
+  }), evaluation.catch(() => {
+    if (valid()) evaluator.pause();
+  })]);
+  if (!valid()) return;
+  const delay = 520 - (performance.now() - since);
+  if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+  if (!valid()) return;
+  if (usi === "resign") return finish(game.side, "CPU\u6295\u4E86");
+  if (usi === "win") return finish(p.color, "\u5165\u7389\u5BA3\u8A00\u52DD\u3061");
+  const move = usi && p.createMoveByUSI(usi);
+  if (move && p.isValidMove(move)) play(move);
+  else notice("CPU\u306E\u601D\u8003\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002\u518D\u8AAD\u307F\u8FBC\u307F\u3059\u308B\u3068\u3053\u306E\u5C40\u9762\u304B\u3089\u518D\u958B\u3067\u304D\u307E\u3059\u3002");
 }
 async function finish(winner, reason) {
   if (!ongoing()) return;
@@ -6054,9 +6189,9 @@ function renderLive() {
   $("ply").textContent = index + "\u624B\u76EE";
   if (!$("stage").dataset.verdict)
     $("last").textContent = index ? record.current.displayText : "";
-  const s = game.scores[index]?.preview || game.scores[index];
+  const s = positionValue(game, index);
   if (s) actor?.score(value(s) * (game.side === "black" ? -1 : 1));
-  $("liveEval").textContent = (s?.book ? "\u5148\u624B\u306E\u5B9A\u8DE1\u5024\u3000" : "\u5148\u624B\u306E\u8A55\u4FA1\u5024\u3000") + format(s);
+  $("liveEval").textContent = (s?.book ? "\u5148\u624B\u306E\u5B9A\u8DE1\u5024\u3000" : "\u5148\u624B\u306E\u8A55\u4FA1\u5024\u3000") + format(s) + (s?.inherited ? "\uFF08\u5F15\u7D99\u304E\uFF09" : "");
   const flag = game.marks.includes(index);
   $("mark").textContent = flag ? "\u8981\u691C\u8A0E\u306B\u8A18\u9332\u6E08\u307F" : "\u8981\u691C\u8A0E";
   $("mark").setAttribute("aria-pressed", flag);
@@ -6160,7 +6295,7 @@ function plot() {
   };
   stroke(0, h / 2, w, h / 2, "#a6b7ae", 1);
   stroke(x(index), 0, x(index), h, "#a63c27", 1.3);
-  const s = game.scores;
+  const s = Array.from({ length: game.moves.length + 1 }, (_, p) => positionValue(game, p));
   for (let i = 0; i <= game.moves.length; i++) {
     if (!s[i]) continue;
     if (s[i - 1]) stroke(x(i - 1), y(s[i - 1]), x(i), y(s[i]), "#185746", 1.6);
@@ -6173,12 +6308,14 @@ function plot() {
   }
 }
 function renderInfo() {
-  const s = game.scores[index], busy = analyst.jobs.some((j) => j?.ply === index);
-  $("pending").textContent = busy ? "\u89E3\u6790\u4E2D" : s?.stable || s?.unit === "end" ? "\u5B8C\u4E86" : s ? "\u66AB\u5B9A" : "\u672A\u53D6\u5F97";
-  const shown = variation?.row || s?.preview || s;
+  const direct = game.scores[index];
+  const s = direct?.book && !validBookSet(direct) ? void 0 : direct, positionScore = positionValue(game, index), busy = analyst.jobs.some((j) => j?.ply === index);
+  $("pending").textContent = busy ? "\u89E3\u6790\u4E2D" : s?.stable || s?.unit === "end" ? "\u5B8C\u4E86" : positionScore ? "\u66AB\u5B9A" : "\u672A\u53D6\u5F97";
+  const shown = variation?.row || positionScore;
   $("scoreTitle").textContent = variation ? "\u5019\u88DC\uFF08\u5148\u624B\u57FA\u6E96\uFF09" : "\u5148\u624B\u306E\u8A55\u4FA1\u5024";
   $("score").textContent = format(shown);
-  if (shown?.book || variation?.book) $("pending").textContent = busy ? "\u5B9A\u8DE1\uFF08\u89E3\u6790\u4E2D\uFF09" : "\u5B9A\u8DE1";
+  if (!variation && shown?.inherited) $("pending").textContent = busy ? "\u5F15\u7D99\u304E\uFF08\u89E3\u6790\u4E2D\uFF09" : "\u5F15\u7D99\u304E\uFF08\u66AB\u5B9A\uFF09";
+  else if (shown?.book || variation?.book) $("pending").textContent = busy ? "\u5B9A\u8DE1\uFF08\u89E3\u6790\u4E2D\uFF09" : "\u5B9A\u8DE1";
   $("candidateTitle").textContent = s?.book ? "\u5B9A\u8DE1\u306E\u5019\u88DC\u624B" : s?.preview ? "\u5019\u88DC\u624B\uFF08\u66F4\u65B0\u4E2D\uFF09" : "\u5019\u88DC\u624B";
   $("comment").textContent = grade(game, index);
   $("pins").hidden = !game.marks.length;
@@ -6382,14 +6519,31 @@ window.addEventListener("resize", () => {
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     save();
+    if (screen === "live" && ongoing()) {
+      epoch++;
+      cpu.stop();
+    }
     analyst?.pause();
     remaining?.pause();
   } else if (analyst && (screen !== "live" || ongoing())) {
-    analyst.focus(index, screen === "review");
-    render();
+    if (screen === "live") advance();
+    else {
+      analyst.focus(index, true);
+      render();
+    }
   } else remaining?.focus(-1, false);
 });
-window.addEventListener("pagehide", () => save());
+window.addEventListener("pagehide", () => {
+  save();
+  if (screen === "live" && ongoing()) {
+    epoch++;
+    cpu.stop();
+    analyst?.pause();
+  }
+});
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted && !document.hidden && screen === "live" && ongoing() && analyst?.paused) advance();
+});
 $("exportGames").onclick = async () => {
   try {
     const data = await backup();
@@ -6419,6 +6573,12 @@ function validateGame(g) {
     if (s.unit === "end" && Math.abs(s.score) === 1) continue;
     if (!line(s) || s.preview && !line(s.preview) || s.lines && (!Array.isArray(s.lines) || s.lines.length > 3 || !s.lines.every(line)))
       throw Error();
+  }
+  if (g.inherited != null) {
+    if (typeof g.inherited !== "object" || Array.isArray(g.inherited)) throw Error();
+    for (const [p, v] of Object.entries(g.inherited)) {
+      if (!ply(+p) || +p < 1 || String(+p) !== p || !v || !Number.isInteger(v.score) || Math.abs(v.score) > 2147483647 || !["cp", "mate"].includes(v.unit) || v.unit === "mate" && !v.score || !Number.isInteger(v.depth) || v.depth < 0 || v.depth >= 2048 || typeof v.book !== "boolean" || typeof v.stable !== "boolean" || v.book && !validBookValue(v)) throw Error();
+    }
   }
   buildRecord(g);
 }

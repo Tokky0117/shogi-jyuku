@@ -28,15 +28,15 @@ async function init(book, threads) {
   });
   // Supply only the current position to the native priority-book reader.
   if (book) {
-    const db = (move) =>
+    const db = (move, score = 0) =>
       "#YANEURAOU-DB2016 1.00\nsfen " +
       book.sfen +
       "\n" +
       move +
-      " none 0 32 1\n";
+      " none " + score + " 32 1\n";
     engine.FS.writeFile(
       "/user_book1.db",
-      book.base ? db(book.base) : "#YANEURAOU-DB2016 1.00\n",
+      book.base ? db(book.base.move, book.base.score) : "#YANEURAOU-DB2016 1.00\n",
     );
     if (book.priority)
       engine.FS.writeFile("/user_book1-000.db", db(book.priority));
@@ -49,6 +49,9 @@ async function init(book, threads) {
     "BookDir value /",
     book ? "BookFile value user_book1.db" : "BookFile value no_book",
     "BookMoves value 999",
+    // App already selected the legal book move. Do not silently discard it
+    // merely because the actual book score is negative.
+    ...(book ? ["BookEvalBlackLimit value -99999", "BookEvalWhiteLimit value -99999"] : []),
     "PvInterval value 0",
   ])
     engine.postMessage("setoption name " + option);
