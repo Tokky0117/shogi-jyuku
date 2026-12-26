@@ -33,16 +33,15 @@ test("signed 24-bit scores, missing slots and reverse-color book hits",()=>{
   assert.deepEqual(candidates(view,7n,p).map(r=>[r.pv[0],r.score]),[["8c8d",99979],["4a3b",-99998]]);
   assert.deepEqual(candidates(view,8n,p),[]);
 });
-test("first PV changes immediately without mixing depths or grading book values",async()=>{
+test("first PV changes immediately without mixing depths after book miss",async()=>{
   const g={moves:["7g7f"],scores:{},marks:[],side:"white"};
   const rows = depth => ["8c8d","4a3b","9c9d"].map((usi,i)=>({pv:[usi],unit:"cp",score:-44-i,depth}));
-  const a=new Analyst(g,()=>{},{book:async()=>rows(0)});
+  const a=new Analyst(g,()=>{},{book:async()=>[]});
   let feed;
   a.runners=[{stop(){},run(p,o,d,progress){feed=progress}},{stop(){},run(){}}];
   a.focus(1,true);
   await Promise.resolve();
-  assert.equal(g.scores[1].score,44);
-  assert.equal(unpack(pack(g)).scores[1].book,true);
+  assert.equal(g.scores[1], undefined);
   assert.equal(grade(g,1),"");
   feed(rows(12));
   const next=rows(13);next[0].score=511;

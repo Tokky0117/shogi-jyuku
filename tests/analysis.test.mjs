@@ -61,7 +61,7 @@ test("interrupt, persist provisional, reject stale work, promote urgent position
   const a = mock(g);
   a.focus(0, false);
   const old = a.runners[0].current;
-  assert.equal(old.limit, 5000);
+  assert(old.limit <= 5000 && old.limit > 4900);
   old.progress(set(12, 53));
   g.moves.push("7g7f");
   g.marks = [0];
@@ -69,7 +69,7 @@ test("interrupt, persist provisional, reject stale work, promote urgent position
   old.done(set(18, -1000));
   assert.equal(g.scores[0].score, 53);
   assert.equal(a.jobs[1].ply, 0);
-  assert.equal(a.runners[1].current.limit, 30000);
+  assert(a.runners[1].current.limit <= 30000 && a.runners[1].current.limit > 29900);
   const runner = a.runners[0].current;
   for (let d = 12; d <= 14; d++) runner.progress(set(d, 35));
   assert.equal(g.scores[1].score, -35);

@@ -10,6 +10,10 @@ test("parallel PWA, interrupt and resume, per-move scores, variation and offline
   page.on("console",m=>{if(m.type()==="error")console.log(m.text().slice(0,140))});
   await page.addInitScript(()=>{
     Object.defineProperty(navigator,"hardwareConcurrency",{value:6});
+    // Exercise the ordinary search path, even when the opening book is cached.
+    const fetchOriginal = window.fetch;
+    window.fetch = (url, ...args) => String(url).includes("peta3.book.")
+      ? Promise.resolve(new Response(null, {status:404})) : fetchOriginal(url, ...args);
     window.log=[];
     window.Worker = class extends Worker {
       constructor(...args){super(...args);this.addEventListener("message",({data})=>{

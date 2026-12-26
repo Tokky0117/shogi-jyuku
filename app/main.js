@@ -14,7 +14,8 @@ const strategyName = (id) =>
   strategies[id] || (id === "none" ? "定跡なし" : "おまかせ");
 import { Search, levels, opponent, choose } from "./search.js";
 import { restore, snapshot, archive, list, loadGame, backup, mergeGames } from "./storage.js";
-import { Analyst, grade, value } from "./analysis.js";
+import { Analyst, LiveAnalyst, grade, value } from "./analysis.js";
+import { positionValue, reuseCandidateValue, validBookSet, validBookValue } from "./judgment.js";
 import { gestureMs } from "./motion.js";
 import { animate, reduceMotion } from "./actor.js";
 import { rivals, opening, dress } from "./rivals.js";
@@ -345,7 +346,7 @@ function resume(data) {
   $("name").textContent = about(game);
   $("opening").textContent = strategyName(game.book);
   if (moving && !actor) blink();
-  analyst = new Analyst(game, update, analysisOptions);
+  analyst = new LiveAnalyst(game, update, analysisOptions);
   advance();
 }
 function select(from) {
@@ -437,14 +438,16 @@ function drawBoard() {
 function play(move) {
   if (screen === "tasks") return answer(move);
   if (!ongoing() || !record.append(move)) return;
+  const since = performance.now();
   game.moves.push(move.usi);
   index = game.moves.length;
+  reuseCandidateValue(game, index);
   selection = null;
   options = [];
   save();
-  advance();
+  advance(since);
 }
-function advance() {
+function advance(since = performance.now()) {
   const p = record.position;
   if (record.repetition) {
     const loser = record.perpetualCheck;
@@ -457,62 +460,60 @@ function advance() {
     return finish(reverseColor(p.color), p.checked ? "詰み" : "合法手なし");
   if (judgeJishogiDeclaration("general27", p, p.color) === "win")
     return finish(p.color, "入玉宣言勝ち");
-  analyst.focus(index, false);
+  if (human()) analyst.playerTurn(index);
   render();
   reactToMove();
-  if (!human()) cpuTurn();
+  if (!human()) cpuTurn(since);
 }
-async function cpuTurn() {
+async function cpuTurn(since) {
   const token = ++epoch;
   const p = record.position;
-  const since = performance.now();
-  function respond(usi) {
-    if (epoch !== token) return;
-    if (usi === "resign") return finish(game.side, "CPU投了");
-    if (usi === "win") return finish(p.color, "入玉宣言勝ち");
-    const m = p.createMoveByUSI(usi);
-    if (m && p.isValidMove(m)) play(m);
-    else error();
-  }
-  function error() {
-    if (epoch !== token) return;
-    notice(
-      "CPUの思考に失敗しました。再読み込みするとこの局面から再開できます。",
-    );
-  }
-  const priority = strategyMove(game.book, p.sfen);
-  let base;
-  if (game.book !== "none" && !priority) {
-    try {
-      const moves = await Promise.race([
-        lookup(p, "peta"),
-        new Promise((_, reject) => setTimeout(reject, 1500)),
-      ]);
-      base = moves[0]?.pv[0];
-    } catch {
-      if (epoch === token) notice("定跡を取得できないため通常探索を使います。");
+  const evaluator = analyst;
+  const level = game.level;
+  const valid = () => epoch === token && screen === "live" && ongoing();
+  // Leave a small margin for stopping workers, persisting and applying the move.
+  const evaluation = evaluator.cpuTurn(index, since + 9700);
+  const decide = async () => {
+    const priority = strategyMove(game.book, p.sfen);
+    let base;
+    if (game.book !== "none" && !priority) {
+      let timer;
+      try {
+        const moves = await Promise.race([
+          lookup(p, "peta"),
+          new Promise((_, reject) => { timer = setTimeout(reject, Math.max(0, Math.min(1500, since + 9800 - performance.now()))); }),
+        ]);
+        const row = moves[0];
+        if (row) base = { move: row.pv[0], score: row.score };
+      } catch {
+        if (valid()) notice("定跡を取得できないため通常探索を使います。");
+      } finally { clearTimeout(timer); }
     }
-  }
-  if (epoch !== token) return;
-  const settings = opponent(game.level);
-  if (priority || base) {
-    settings.book = { sfen: p.getSFEN(index + 1), priority, base };
-    settings.count = 1;
-  }
-  cpu.run(
-    positionCommand(index),
-    settings,
-    (rows, best) => {
-      const move = choose(rows, best, game.level);
-      setTimeout(
-        () => respond(move),
-        Math.max(0, 520 - (performance.now() - since)),
-      );
-    },
-    null,
-    error,
-    Math.max(1, 9800 - (performance.now() - since)),
-  );
+    if (!valid()) return;
+    const settings = opponent(level);
+    if (priority || base) {
+      settings.book = { sfen: p.getSFEN(index + 1), priority, base };
+      settings.count = 1;
+    }
+    return new Promise(resolve => cpu.run(
+      positionCommand(index),
+      settings,
+      (rows, best) => resolve(choose(rows, best, level)),
+      null,
+      () => resolve(undefined),
+      Math.max(1, 9800 - (performance.now() - since)),
+    ));
+  };
+  const [usi] = await Promise.all([decide().catch(() => { if (valid()) cpu.stop(); }), evaluation.catch(() => { if (valid()) evaluator.pause(); })]);
+  if (!valid()) return;
+  const delay = 520 - (performance.now() - since);
+  if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay));
+  if (!valid()) return;
+  if (usi === "resign") return finish(game.side, "CPU投了");
+  if (usi === "win") return finish(p.color, "入玉宣言勝ち");
+  const move = usi && p.createMoveByUSI(usi);
+  if (move && p.isValidMove(move)) play(move);
+  else notice("CPUの思考に失敗しました。再読み込みするとこの局面から再開できます。");
 }
 
 async function finish(winner, reason) {
@@ -616,9 +617,9 @@ function renderLive() {
   $("ply").textContent = index + "手目";
   if (!$("stage").dataset.verdict)
     $("last").textContent = index ? record.current.displayText : "";
-  const s = game.scores[index]?.preview || game.scores[index];
+  const s = positionValue(game, index);
   if (s) actor?.score(value(s) * (game.side === "black" ? -1 : 1));
-  $("liveEval").textContent = (s?.book ? "先手の定跡値　" : "先手の評価値　") + format(s);
+  $("liveEval").textContent = (s?.book ? "先手の定跡値　" : "先手の評価値　") + format(s) + (s?.inherited ? "（引継ぎ）" : "");
   const flag = game.marks.includes(index);
   $("mark").textContent = flag ? "要検討に記録済み" : "要検討";
   $("mark").setAttribute("aria-pressed", flag);
@@ -731,7 +732,7 @@ function plot() {
   };
   stroke(0, h / 2, w, h / 2, "#a6b7ae", 1);
   stroke(x(index), 0, x(index), h, "#a63c27", 1.3);
-  const s = game.scores;
+  const s = Array.from({ length: game.moves.length + 1 }, (_, p) => positionValue(game, p));
   for (let i = 0; i <= game.moves.length; i++) {
     if (!s[i]) continue;
     if (s[i - 1]) stroke(x(i - 1), y(s[i - 1]), x(i), y(s[i]), "#185746", 1.6);
@@ -744,19 +745,22 @@ function plot() {
   }
 }
 function renderInfo() {
-  const s = game.scores[index],
+  const direct = game.scores[index];
+  const s = direct?.book && !validBookSet(direct) ? undefined : direct,
+    positionScore = positionValue(game, index),
     busy = analyst.jobs.some((j) => j?.ply === index);
   $("pending").textContent = busy
     ? "解析中"
     : s?.stable || s?.unit === "end"
       ? "完了"
-      : s
+      : positionScore
         ? "暫定"
         : "未取得";
-  const shown = variation?.row || s?.preview || s;
+  const shown = variation?.row || positionScore;
   $("scoreTitle").textContent = variation ? "候補（先手基準）" : "先手の評価値";
   $("score").textContent = format(shown);
-  if (shown?.book || variation?.book) $("pending").textContent = busy ? "定跡（解析中）" : "定跡";
+  if (!variation && shown?.inherited) $("pending").textContent = busy ? "引継ぎ（解析中）" : "引継ぎ（暫定）";
+  else if (shown?.book || variation?.book) $("pending").textContent = busy ? "定跡（解析中）" : "定跡";
   $("candidateTitle").textContent = s?.book ? "定跡の候補手" :
     s?.preview ? "候補手（更新中）" : "候補手";
   $("comment").textContent = grade(game, index);
@@ -975,14 +979,21 @@ window.addEventListener("resize", () => {
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     save();
+    if (screen === "live" && ongoing()) { epoch++; cpu.stop(); }
     analyst?.pause();
     remaining?.pause();
   } else if (analyst && (screen !== "live" || ongoing())) {
-    analyst.focus(index, screen === "review");
-    render();
+    if (screen === "live") advance();
+    else { analyst.focus(index, true); render(); }
   } else remaining?.focus(-1, false);
 });
-window.addEventListener("pagehide", () => save());
+window.addEventListener("pagehide", () => {
+  save();
+  if (screen === "live" && ongoing()) { epoch++; cpu.stop(); analyst?.pause(); }
+});
+window.addEventListener("pageshow", event => {
+  if (event.persisted && !document.hidden && screen === "live" && ongoing() && analyst?.paused) advance();
+});
 $("exportGames").onclick = async () => {
   try {
     const data = await backup();
@@ -1026,6 +1037,17 @@ function validateGame(g) {
     if (!line(s) || (s.preview && !line(s.preview)) ||
         (s.lines && (!Array.isArray(s.lines) || s.lines.length > 3 || !s.lines.every(line))))
       throw Error();
+  }
+  if (g.inherited != null) {
+    if (typeof g.inherited !== "object" || Array.isArray(g.inherited)) throw Error();
+    for (const [p, v] of Object.entries(g.inherited)) {
+      if (!ply(+p) || +p < 1 || String(+p) !== p || !v ||
+          !Number.isInteger(v.score) || Math.abs(v.score) > 2147483647 ||
+          !["cp", "mate"].includes(v.unit) || (v.unit === "mate" && !v.score) ||
+          !Number.isInteger(v.depth) || v.depth < 0 || v.depth >= 2048 ||
+          typeof v.book !== "boolean" || typeof v.stable !== "boolean" ||
+          (v.book && !validBookValue(v))) throw Error();
+    }
   }
   buildRecord(g);
 }
