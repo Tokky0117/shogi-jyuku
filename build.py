@@ -77,10 +77,12 @@ for f in ('mt.js','mt.wasm','mt.worker.js','mt-source.zip'):
 model=fetch('https://storage.yaneu.com/yaneuraou/TuyouraOu11mini-SFNN_ka2_4096_8_64_progress8-epoch0010-20261003.7z','bd5cd719e000ee3e8c4f158ecd7b56913655569fa73911bd95209f55bbb772ea')
 subprocess.run([seven,'e','-y',model,'-odist','*.bin'],check=True)
 shutil.copy('node_modules/tsshogi/LICENSE',out/'tsshogi.txt')
-shutil.copytree('app',out,dirs_exist_ok=True,ignore=shutil.ignore_patterns('main.js', 'vrm-demo.js'))
+for stale in ('gallery.html', 'gallery.js', 'vrm-demo.js'):
+    (out/stale).unlink(missing_ok=True)
+if (out/'vrm').exists():
+    shutil.rmtree(out/'vrm')
+shutil.copytree('app',out,dirs_exist_ok=True,ignore=shutil.ignore_patterns('main.js'))
 subprocess.run(['node_modules/.bin/esbuild','app/main.js','--bundle','--format=esm','--outfile=dist/main.js'],check=True)
-subprocess.run(["node_modules/.bin/esbuild","app/gallery.js","--bundle","--format=esm","--external:./vrm-demo.js","--outfile=dist/gallery.js"],check=True)
-subprocess.run(["node_modules/.bin/esbuild","app/vrm-demo.js","--bundle","--minify","--format=esm","--outfile=dist/vrm-demo.js"],check=True)
 subprocess.run(['node','icons.cjs'],check=True)
 (out/'fflate.txt').unlink(missing_ok=True)
 (out/'.nojekyll').touch()
