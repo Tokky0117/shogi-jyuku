@@ -1,28 +1,28 @@
-import { ranks,tendencies,types,storageKey,validate,exportSettings } from "./settings.js";
+import { ranks,tendencies,types,storageKey,legacyStorageKey,validate,migrateLegacy,exportSettings } from "./settings.js";
 import defaults from "./defaults.js";
 const $=id=>document.getElementById(id);
 const el=(tag,cls,text)=>{const e=document.createElement(tag); if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e;};
 let settings=structuredClone(defaults), currentId=null, dirty=false, renderedHash=null;
-try{const previous=localStorage.getItem(storageKey);if(previous)settings=validate(JSON.parse(previous),defaults);}
+try{const previous=localStorage.getItem(storageKey);if(previous)settings=validate(JSON.parse(previous),defaults);else{const legacy=localStorage.getItem(legacyStorageKey);if(legacy)settings=migrateLegacy(JSON.parse(legacy),defaults);}}
 catch{$("app-status").textContent="保存済みの設定を読み込めませんでした。初期設定を表示しています。";}
 function save(next,status){
   try{const valid=validate(next,defaults);localStorage.setItem(storageKey,JSON.stringify(valid));settings=valid;dirty=false;$(status).textContent="保存しました";return true;}
   catch(e){$(status).textContent="保存できませんでした："+e.message;return false;}
 }
-function portrait(node,id){const image=defaults.illustrations.find(i=>i.id===id);if(!image)return;node.style.backgroundImage='url("'+image.file+'")';node.style.backgroundPosition=(image.column*100/(image.columns-1))+"% "+(image.row*100/(image.rows-1))+"%";node.setAttribute("aria-label",image.name+"のイラスト");}
+function portrait(node,id){const image=defaults.illustrations.find(i=>i.id===id);if(!image)return;node.style.backgroundImage='url("'+image.file+'")';if(image.kind==="full-body"){node.style.backgroundPosition="center";node.style.backgroundSize="contain";}else{node.style.backgroundPosition=(image.column*100/(image.columns-1))+"% "+(image.row*100/(image.rows-1))+"%";node.style.backgroundSize="400% 400%";}node.setAttribute("aria-label",image.name+"のイラスト");}
 function showList(){
   $("roster").replaceChildren(...settings.characters.map(c=>{
     const a=el("a","character-card");a.href="#character/"+c.id;
     const image=el("div","portrait");image.setAttribute("aria-hidden","true");portrait(image,c.illustrationId);
-    const info=el("div");info.append(el("span","char-name",c.name),el("span","char-details",[c.rank||"段位未設定",c.type].join(" ・ ")),el("span","char-details",c.tendency));
+    const info=el("div");info.append(el("span","char-name",c.name),el("span","char-details",[c.rank||"段位未設定",c.type].join(" ・ ")),el("span","char-details",c.tendency||"傾向未設定"));
     const arrow=el("span","chevron","›");arrow.setAttribute("aria-hidden","true");a.append(image,info,arrow);return a;
   }));
 }
 function select(id,choices,value,blank=false){const s=$(id);s.replaceChildren(...(blank?[new Option("未設定","")]:[]),...choices.map(x=>new Option(x,x)));s.value=value??"";}
 function showCharacter(id){
   const c=settings.characters.find(c=>c.id===id);if(!c){location.hash="#list";return;}
-  currentId=id;$("name").value=c.name;$("attribute").value=c.attribute;
-  select("rank",ranks,c.rank,true);select("tendency",tendencies,c.tendency);select("type",types,c.type);
+  currentId=id;$("name").value=c.name;$("attribute").value=c.attribute;$("notes").value=c.notes;
+  select("rank",ranks,c.rank,true);select("tendency",tendencies,c.tendency,true);select("type",types,c.type);
   $("character-status").textContent="";portrait($("current-portrait"),c.illustrationId);
   $("images").replaceChildren(...defaults.illustrations.map(image=>{
     const label=el("label","image-choice"),input=el("input");
@@ -61,7 +61,7 @@ $("type-form").addEventListener("input",()=>{dirty=true;$("type-status").textCon
 $("character-form").onsubmit=e=>{
   e.preventDefault();
   const next=structuredClone(settings),c=next.characters.find(c=>c.id===currentId);
-  Object.assign(c,{name:$("name").value,attribute:$("attribute").value,rank:$("rank").value||null,tendency:$("tendency").value,type:$("type").value,illustrationId:new FormData(e.target).get("illustration")});
+  Object.assign(c,{name:$("name").value,attribute:$("attribute").value,notes:$("notes").value,rank:$("rank").value||null,tendency:$("tendency").value||null,type:$("type").value,illustrationId:new FormData(e.target).get("illustration")});
   save(next,"character-status");
 };
 $("type-form").onsubmit=e=>{
