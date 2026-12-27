@@ -1,2 +1,0 @@
-#stage::before{content:"";position:absolute;inset:0;background:inherit;filter:brightness(var(--room-light,1));z-index:-2;pointer-events:none}
-#table button{cursor:default}
