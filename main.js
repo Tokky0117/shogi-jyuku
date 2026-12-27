@@ -4295,24 +4295,6 @@ for (const start2 of ["7g7f", "2g2f"]) {
       [start2, "3c3d", reply, "2a3c", third, "3c4e"].join(" ")
     );
 }
-var tables = /* @__PURE__ */ new Map();
-function strategyMove(id, sfen) {
-  if (!lines[id]) return;
-  if (!tables.has(id)) {
-    const table = /* @__PURE__ */ new Map();
-    for (const line of lines[id]) {
-      const p = new Position();
-      for (const usi of line.split(" ")) {
-        const key2 = p.sfen;
-        const move = p.createMoveByUSI(usi);
-        if (!move || !p.doMove(move)) throw Error(id + " " + usi + " " + key2);
-        if (!table.has(key2)) table.set(key2, usi);
-      }
-    }
-    tables.set(id, table);
-  }
-  return tables.get(id).get(sfen);
-}
 
 // app/search.js
 var parallelUnavailable = false;
@@ -6058,9 +6040,8 @@ async function cpuTurn(since) {
   const valid = () => epoch === token && screen === "live" && ongoing();
   const evaluation = evaluator.cpuTurn(index, since + 9700);
   const decide = async () => {
-    const priority = strategyMove(game.book, p.sfen);
     let base;
-    if (game.book !== "none" && !priority) {
+    if (game.book !== "none") {
       let timer;
       try {
         const moves = await Promise.race([
@@ -6079,8 +6060,8 @@ async function cpuTurn(since) {
     }
     if (!valid()) return;
     const settings = opponent(level);
-    if (priority || base) {
-      settings.book = { sfen: p.getSFEN(index + 1), priority, base };
+    if (base) {
+      settings.book = { sfen: p.getSFEN(index + 1), base };
       settings.count = 1;
     }
     return new Promise((resolve) => cpu.run(
