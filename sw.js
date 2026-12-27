@@ -1,16 +1,8 @@
-const version = "jyuku-4f1cc171d9488aac";
+const version = "jyuku-v03-prototype-cleanup";
 const books = "jyuku-books-v3";
 const core = [
   "./",
   "index.html",
-  "gallery.html",
-  "gallery.js",
-  "vrm-demo.js",
-  "vrm/motions.json",
-  "vrm/credits.html",
-  "vrm/three-license.txt",
-  "vrm/three-vrm-license.txt",
-  "vrm/cmu-license.txt",
   "style.css",
   "main.js",
   "icon.svg",
