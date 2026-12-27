@@ -4147,7 +4147,7 @@ function bookKey(sfen) {
 function rotateMove(usi) {
   return usi.replace(/([1-9])([a-i])/g, (_, file, rank) => String(10 - Number(file)) + String.fromCharCode(202 - rank.charCodeAt(0)));
 }
-function candidates(data, hash, position) {
+function rowOffset(data, hash) {
   if (data.byteLength % size) throw Error("\u5B9A\u8DE1\u30C7\u30FC\u30BF\u306E\u4E0D\u6574\u5408");
   let lo = 0, hi = data.byteLength / size;
   while (lo < hi) {
@@ -4156,7 +4156,11 @@ function candidates(data, hash, position) {
     else hi = mid;
   }
   const at = lo * size;
-  if (at >= data.byteLength || data.getBigUint64(at) !== hash) return [];
+  return at < data.byteLength && data.getBigUint64(at) === hash ? at : -1;
+}
+function candidates(data, hash, position) {
+  const at = rowOffset(data, hash);
+  if (at < 0) return [];
   const rows = [];
   for (let i = at + 8; i < at + size; i += 5) {
     const code = data.getUint16(i);
@@ -4179,16 +4183,24 @@ async function read(n) {
   recent.set(n, data);
   return data;
 }
-async function lookup(position, id = "peta") {
-  if (id === "none") return [];
-  const sfen = position.sfen.split(" ").slice(0, 3).join(" ");
+async function positionData(sfen) {
   const key2 = new DataView(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(bookKey(sfen))));
   const n = key2.getUint8(0) >> 2;
   if (!recent.has(n) && !pending.has(n))
     pending.set(n, read(n).finally(() => pending.delete(n)));
   const data = recent.get(n) || await pending.get(n);
+  return { data, hash: key2.getBigUint64(0) };
+}
+async function hasBookPosition(sfen) {
+  const { data, hash } = await positionData(sfen);
+  return rowOffset(data, hash) >= 0;
+}
+async function lookup(position, id = "peta") {
+  if (id === "none") return [];
+  const sfen = position.sfen.split(" ").slice(0, 3).join(" ");
+  const { data, hash } = await positionData(sfen);
   if (position.sfen.split(" ").slice(0, 3).join(" ") !== sfen) return [];
-  return candidates(data, key2.getBigUint64(0), position);
+  return candidates(data, hash, position);
 }
 async function cacheBooks(report) {
   const cache = await caches.open(bookCache);
@@ -5730,7 +5742,9 @@ function change(view) {
     $(id).hidden = view !== name;
 }
 var remaining;
+var bookMarker;
 function leave(nextPage) {
+  bookMarker = null;
   clearTimeout(scrollTimer);
   if (screen === "live" || screen === "review") save();
   if (nextPage === "review" || nextPage === "live" || nextPage === "tasks") {
@@ -6184,6 +6198,22 @@ function reactToMove() {
     actor && mood ? gestureMs : 1700
   );
 }
+function bookStar() {
+  const sfen = record.position.sfen.split(" ").slice(0, 3).join(" ");
+  const known = (!variation || variation.step === 0) && !!game.scores[index]?.book;
+  if (bookMarker?.sfen !== sfen) {
+    const state = bookMarker = { sfen, hit: known };
+    if (!known) hasBookPosition(sfen).then((hit) => {
+      if (bookMarker !== state || !hit) return;
+      state.hit = true;
+      if (screen === "live") renderLive();
+      else if (screen === "review") renderInfo();
+    }).catch(() => {
+    });
+  }
+  if (known) bookMarker.hit = true;
+  return bookMarker.hit ? "\u2605 " : "";
+}
 function renderLive() {
   $("turn").textContent = (human() ? "\u3042\u306A\u305F\u306E\u624B\u756A" : "\u76F8\u624B\u306E\u624B\u756A") + (record.position.checked ? "\u3000\u738B\u624B" : "");
   $("ply").textContent = index + "\u624B\u76EE";
@@ -6191,7 +6221,7 @@ function renderLive() {
     $("last").textContent = index ? record.current.displayText : "";
   const s = positionValue(game, index);
   if (s) actor?.score(value(s) * (game.side === "black" ? -1 : 1));
-  $("liveEval").textContent = (s?.book ? "\u5148\u624B\u306E\u5B9A\u8DE1\u5024\u3000" : "\u5148\u624B\u306E\u8A55\u4FA1\u5024\u3000") + format(s) + (s?.inherited ? "\uFF08\u5F15\u7D99\u304E\uFF09" : "");
+  $("liveEval").textContent = (s?.book ? "\u5148\u624B\u306E\u5B9A\u8DE1\u5024\u3000" : "\u5148\u624B\u306E\u8A55\u4FA1\u5024\u3000") + bookStar() + format(s) + (s?.inherited ? "\uFF08\u5F15\u7D99\u304E\uFF09" : "");
   const flag = game.marks.includes(index);
   $("mark").textContent = flag ? "\u8981\u691C\u8A0E\u306B\u8A18\u9332\u6E08\u307F" : "\u8981\u691C\u8A0E";
   $("mark").setAttribute("aria-pressed", flag);
@@ -6313,7 +6343,7 @@ function renderInfo() {
   $("pending").textContent = busy ? "\u89E3\u6790\u4E2D" : s?.stable || s?.unit === "end" ? "\u5B8C\u4E86" : positionScore ? "\u66AB\u5B9A" : "\u672A\u53D6\u5F97";
   const shown = variation?.row || positionScore;
   $("scoreTitle").textContent = variation ? "\u5019\u88DC\uFF08\u5148\u624B\u57FA\u6E96\uFF09" : "\u5148\u624B\u306E\u8A55\u4FA1\u5024";
-  $("score").textContent = format(shown);
+  $("score").textContent = bookStar() + format(shown);
   if (!variation && shown?.inherited) $("pending").textContent = busy ? "\u5F15\u7D99\u304E\uFF08\u89E3\u6790\u4E2D\uFF09" : "\u5F15\u7D99\u304E\uFF08\u66AB\u5B9A\uFF09";
   else if (shown?.book || variation?.book) $("pending").textContent = busy ? "\u5B9A\u8DE1\uFF08\u89E3\u6790\u4E2D\uFF09" : "\u5B9A\u8DE1";
   $("candidateTitle").textContent = s?.book ? "\u5B9A\u8DE1\u306E\u5019\u88DC\u624B" : s?.preview ? "\u5019\u88DC\u624B\uFF08\u66F4\u65B0\u4E2D\uFF09" : "\u5019\u88DC\u624B";
@@ -6532,6 +6562,11 @@ document.addEventListener("visibilitychange", () => {
       render();
     }
   } else remaining?.focus(-1, false);
+});
+window.addEventListener("online", () => {
+  bookMarker = null;
+  if (screen === "live") renderLive();
+  else if (screen === "review") renderInfo();
 });
 window.addEventListener("pagehide", () => {
   save();

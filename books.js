@@ -26,7 +26,7 @@ export function rotateMove(usi) {
 }
 
 // One sorted row per position. Each move has a signed 24-bit score.
-export function candidates(data, hash, position) {
+function rowOffset(data, hash) {
   if (data.byteLength % size) throw Error("定跡データの不整合");
   let lo = 0, hi = data.byteLength / size;
   while (lo < hi) {
@@ -35,7 +35,12 @@ export function candidates(data, hash, position) {
     else hi = mid;
   }
   const at = lo * size;
-  if (at >= data.byteLength || data.getBigUint64(at) !== hash) return [];
+  return at < data.byteLength && data.getBigUint64(at) === hash ? at : -1;
+}
+
+export function candidates(data, hash, position) {
+  const at = rowOffset(data, hash);
+  if (at < 0) return [];
   const rows = [];
   for (let i = at + 8; i < at + size; i += 5) {
     const code = data.getUint16(i);
@@ -60,16 +65,27 @@ async function read(n) {
   return data;
 }
 
-export async function lookup(position, id = "peta") {
-  if (id === "none") return [];
-  const sfen = position.sfen.split(" ").slice(0, 3).join(" ");
+async function positionData(sfen) {
   const key = new DataView(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(bookKey(sfen))));
   const n = key.getUint8(0) >> 2;
   if (!recent.has(n) && !pending.has(n))
     pending.set(n, read(n).finally(() => pending.delete(n)));
   const data = recent.get(n) || await pending.get(n);
+  return { data, hash: key.getBigUint64(0) };
+}
+
+// A book row can exist even if there is no usable candidate evaluation.
+export async function hasBookPosition(sfen) {
+  const { data, hash } = await positionData(sfen);
+  return rowOffset(data, hash) >= 0;
+}
+
+export async function lookup(position, id = "peta") {
+  if (id === "none") return [];
+  const sfen = position.sfen.split(" ").slice(0, 3).join(" ");
+  const { data, hash } = await positionData(sfen);
   if (position.sfen.split(" ").slice(0, 3).join(" ") !== sfen) return [];
-  return candidates(data, key.getBigUint64(0), position);
+  return candidates(data, hash, position);
 }
 
 export async function cacheBooks(report) {
