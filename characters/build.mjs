@@ -10,7 +10,8 @@ const here=dirname(fileURLToPath(import.meta.url)),root=resolve(here,".."),out=r
 const text=filename=>readFile(filename,"utf8");
 await rm(out,{recursive:true,force:true});
 await mkdir(out,{recursive:true});
-const defaults=createDefaults(rivals,motionTypes,parseTable(await text(resolve(root,"REQUIREMENTS.md"))));
+const registered=JSON.parse(await text(resolve(here,"registered.json")));
+const defaults=createDefaults(rivals,motionTypes,parseTable(await text(resolve(root,"REQUIREMENTS.md"))),registered);
 await writeFile(resolve(out,"defaults.js"),"export default "+JSON.stringify(defaults,null,2)+";\n");
 const studio=["index.html","studio.css","studio.js","settings.js","manifest.webmanifest","icon.svg"];
 for(const file of studio){
@@ -20,9 +21,12 @@ for(const file of studio){
 }
 const assets=["opponents1.webp","opponents2.webp"];
 for(const file of assets)await copyFile(resolve(root,"app",file),resolve(out,file));
+const artwork=defaults.illustrations.filter(i=>i.kind==="full-body").map(i=>i.file);
+await mkdir(resolve(out,"illustrations"),{recursive:true});
+for(const file of artwork)await copyFile(resolve(here,file),resolve(out,file));
 const icon=await text(resolve(here,"icon.svg"));
 for(const size of [192,512])await writeFile(resolve(out,"icon-"+size+".png"),new Resvg(icon,{fitTo:{mode:"width",value:size}}).render().asPng());
-const files=["./",...studio,"defaults.js",...assets,"icon-192.png","icon-512.png"];
+const files=["./",...studio,"defaults.js",...assets,...artwork,"icon-192.png","icon-512.png"];
 const hash=createHash("sha256");
 for(const file of files.slice(1))hash.update(await readFile(resolve(out,file)));
 const sw=await text(resolve(here,"sw.js"));hash.update(sw);
