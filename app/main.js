@@ -9,7 +9,7 @@ import {
   judgeJishogiDeclaration,
 } from "tsshogi";
 import { lookup, hasBookPosition, cacheBooks, bookCache, partitions } from "./books";
-import { strategies, strategyMove } from "./strategies";
+import { strategies } from "./strategies";
 const strategyName = (id) =>
   strategies[id] || (id === "none" ? "定跡なし" : "おまかせ");
 import { Search, levels, opponent, choose } from "./search.js";
@@ -475,9 +475,9 @@ async function cpuTurn(since) {
   // Leave a small margin for stopping workers, persisting and applying the move.
   const evaluation = evaluator.cpuTurn(index, since + 9700);
   const decide = async () => {
-    const priority = strategyMove(game.book, p.sfen);
+    // 自作定跡は差し替えまで参照しない。
     let base;
-    if (game.book !== "none" && !priority) {
+    if (game.book !== "none") {
       let timer;
       try {
         const moves = await Promise.race([
@@ -492,8 +492,8 @@ async function cpuTurn(since) {
     }
     if (!valid()) return;
     const settings = opponent(level);
-    if (priority || base) {
-      settings.book = { sfen: p.getSFEN(index + 1), priority, base };
+    if (base) {
+      settings.book = { sfen: p.getSFEN(index + 1), base };
       settings.count = 1;
     }
     return new Promise(resolve => cpu.run(
