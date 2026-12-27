@@ -1,7 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {Position} from "tsshogi";
-import {bookKey, rotateMove, candidates} from "../app/books.js";
+import {bookKey, rotateMove, candidates, hasBookPosition, lookup} from "../app/books.js";
 import {pack, unpack, encodeMove} from "../app/codec.js";
 import {Analyst, grade} from "../app/analysis.js";
 import {canReuse, parseInfo, threadCount, Search} from "../app/search.js";
@@ -82,4 +82,19 @@ test("parallel startup failure retries with one thread, then resets on deviation
   run("position startpos moves 2g2f");
   assert.deepEqual(w.sent.at(-1),["isready","usinewgame"]);
   assert.equal(workers.length,2);
+});
+
+test("book membership is independent of candidate availability and uses the normalized position", async t=>{
+  const p=new Position();
+  p.doMove(p.createMoveByUSI("7g7f"));
+  const digest=new DataView(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(bookKey(p.sfen))));
+  const bytes=new Uint8Array(23).fill(255);
+  const view=new DataView(bytes.buffer);
+  view.setBigUint64(0,digest.getBigUint64(0));
+  const original=globalThis.fetch;
+  t.after(()=>{globalThis.fetch=original});
+  globalThis.fetch=async()=>new Response(bytes);
+  assert.equal(await hasBookPosition(p.sfen),true);
+  assert.deepEqual(await lookup(p),[]);
+  assert.equal(await hasBookPosition(new Position().sfen),false);
 });

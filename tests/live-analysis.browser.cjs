@@ -51,12 +51,14 @@ test("live book hits use real score for CPU and never start evaluation engine",a
   const page=await setup(t);
   await page.waitForFunction(()=>JSON.parse(localStorage.getItem("jyuku:playing")).scores[0]?.book===true);
   assert.equal(await page.evaluate(()=>window.workerLog.length),0);
+  assert.match(await page.locator("#liveEval").innerText(),/★\s*\+44/);
   const elapsed=await humanMove(page);
   assert(elapsed<10300);
   await page.waitForFunction(()=>JSON.parse(localStorage.getItem("jyuku:playing")).scores[2]?.book===true);
   const {g,events}=await page.evaluate(()=>({g:JSON.parse(localStorage.getItem("jyuku:playing")),events:window.workerLog}));
   assert.deepEqual(g.moves,["7g7f","8c8d"]);
   assert.equal(g.scores[1].score,44);
+  assert.match(await page.locator("#liveEval").innerText(),/★/);
   assert.deepEqual(events.filter(x=>x.event==="init").map(x=>x.data.book.base),[{move:"8c8d",score:-44}]);
 });
 test("early player move runs at most two searches and CPU waits for the evaluation lane",async t=>{
@@ -76,4 +78,34 @@ test("early player move runs at most two searches and CPU waits for the evaluati
   assert(elapsed<10300, "response exceeded deadline: "+elapsed);
   assert(events.some(x=>x.id!==cpuGo.id&&x.time>=cpuDone.time&&(x.event==="done"||x.event==="stop")));
   console.log("response ms",Math.round(elapsed),"maximum active searches",max);
+});
+
+test("review marks book positions, not a score's source or the previous board",async t=>{
+  const page=await setup(t);
+  await page.evaluate(async()=>{
+    const {archive}=await import("./storage.js");
+    const moves=["9g9f","9c9d","1g1f","1c1d"];
+    const scores={};
+    for(let i=0;i<moves.length;i++){
+      const line={unit:"cp",score:0,depth:16,pv:[moves[i]]};
+      scores[i]={...line,lines:[line],stable:true};
+    }
+    await archive({id:"book-mark",side:"black",level:0,rival:0,book:"none",moves,
+      marks:[],scores,inherited:{4:{unit:"cp",score:0,depth:0,book:true,stable:false}},
+      result:"勝ち",reason:"投了",started:Date.now(),finished:Date.now()});
+    location.hash="page=review&id=book-mark&ply=3";
+  });
+  await page.waitForFunction(()=>document.querySelector("#score")?.textContent.includes("★"));
+  assert.match(await page.locator("#score").innerText(),/★\s*0/);
+  await page.locator("#lines button").first().tap();
+  await page.waitForSelector("#branch");
+  assert.doesNotMatch(await page.locator("#score").innerText(),/★/);
+  await page.waitForTimeout(300);
+  assert.doesNotMatch(await page.locator("#score").innerText(),/★/);
+  await page.tap("#return");
+  await page.waitForFunction(()=>document.querySelector("#score")?.textContent.includes("★"));
+  await page.tap("#next");
+  await page.waitForFunction(()=>location.hash.includes("ply=4"));
+  await page.waitForTimeout(300);
+  assert.doesNotMatch(await page.locator("#score").innerText(),/★/);
 });

@@ -8,7 +8,7 @@ import {
   reverseColor,
   judgeJishogiDeclaration,
 } from "tsshogi";
-import { lookup, cacheBooks, bookCache, partitions } from "./books";
+import { lookup, hasBookPosition, cacheBooks, bookCache, partitions } from "./books";
 import { strategies, strategyMove } from "./strategies";
 const strategyName = (id) =>
   strategies[id] || (id === "none" ? "定跡なし" : "おまかせ");
@@ -157,8 +157,9 @@ function change(view) {
   }))
     $(id).hidden = view !== name;
 }
-let remaining;
+let remaining, bookMarker;
 function leave(nextPage) {
+  bookMarker = null;
   clearTimeout(scrollTimer);
   if (screen === "live" || screen === "review") save();
   if (nextPage === "review" || nextPage === "live" || nextPage === "tasks") {
@@ -610,6 +611,24 @@ function reactToMove() {
     actor && mood ? gestureMs : 1700,
   );
 }
+// Membership belongs to the visible position, not the score's source.
+// Check even for stable evaluations and variation boards. Reuse the same
+// shard cache as analysis; a stale lookup can never mark a different board.
+function bookStar() {
+  const sfen = record.position.sfen.split(" ").slice(0, 3).join(" ");
+  const known = (!variation || variation.step === 0) && !!game.scores[index]?.book;
+  if (bookMarker?.sfen !== sfen) {
+    const state = bookMarker = { sfen, hit: known };
+    if (!known) hasBookPosition(sfen).then(hit => {
+      if (bookMarker !== state || !hit) return;
+      state.hit = true;
+      if (screen === "live") renderLive();
+      else if (screen === "review") renderInfo();
+    }).catch(() => {}); // No marker for an unconfirmed position.
+  }
+  if (known) bookMarker.hit = true;
+  return bookMarker.hit ? "★ " : "";
+}
 function renderLive() {
   $("turn").textContent =
     (human() ? "あなたの手番" : "相手の手番") +
@@ -619,7 +638,7 @@ function renderLive() {
     $("last").textContent = index ? record.current.displayText : "";
   const s = positionValue(game, index);
   if (s) actor?.score(value(s) * (game.side === "black" ? -1 : 1));
-  $("liveEval").textContent = (s?.book ? "先手の定跡値　" : "先手の評価値　") + format(s) + (s?.inherited ? "（引継ぎ）" : "");
+  $("liveEval").textContent = (s?.book ? "先手の定跡値　" : "先手の評価値　") + bookStar() + format(s) + (s?.inherited ? "（引継ぎ）" : "");
   const flag = game.marks.includes(index);
   $("mark").textContent = flag ? "要検討に記録済み" : "要検討";
   $("mark").setAttribute("aria-pressed", flag);
@@ -758,7 +777,7 @@ function renderInfo() {
         : "未取得";
   const shown = variation?.row || positionScore;
   $("scoreTitle").textContent = variation ? "候補（先手基準）" : "先手の評価値";
-  $("score").textContent = format(shown);
+  $("score").textContent = bookStar() + format(shown);
   if (!variation && shown?.inherited) $("pending").textContent = busy ? "引継ぎ（解析中）" : "引継ぎ（暫定）";
   else if (shown?.book || variation?.book) $("pending").textContent = busy ? "定跡（解析中）" : "定跡";
   $("candidateTitle").textContent = s?.book ? "定跡の候補手" :
@@ -986,6 +1005,11 @@ document.addEventListener("visibilitychange", () => {
     if (screen === "live") advance();
     else { analyst.focus(index, true); render(); }
   } else remaining?.focus(-1, false);
+});
+window.addEventListener("online", () => {
+  bookMarker = null;
+  if (screen === "live") renderLive();
+  else if (screen === "review") renderInfo();
 });
 window.addEventListener("pagehide", () => {
   save();
