@@ -90,3 +90,7 @@ npm start
 詳細は [要件定義](REQUIREMENTS.md) を参照してください。
 
 キャラクター試作は `feature/characters` ブランチで管理します。
+
+## キャラクター管理PWA（作業用）
+
+このブランチ専用の管理アプリは [characters/README.md](characters/README.md) を参照。正式な対局アプリとは別にビルド・起動する。
