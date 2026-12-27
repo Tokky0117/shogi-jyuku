@@ -12,7 +12,11 @@ node characters/build.mjs
 python3 -m http.server 8081 --directory dist-characters
 ```
 
-http://localhost:8081/ で開く。iPhoneで使う場合は別のHTTPS配信先へ `dist-characters/` の中身を配置し、Safariの「ホーム画面に追加」を使う。初回オンライン読み込みで必要なファイルをキャッシュする。公開用の `gh-pages` には配置しない。更新後は管理PWAのタブを閉じて再度開く。
+http://localhost:8081/ で開く。
+
+公開URL: https://tokky0117.github.io/shogi-jyuku/characters/
+
+公開時は `dist-characters/` の成果物のみを `gh-pages` ブランチの `characters/` 以下へ配置する。対局アプリのルートや定跡ファイルを変更しない。正式版の配信更新時も `characters/` を保持する。iPhoneではSafariの「ホーム画面に追加」を使う。初回オンライン読み込みで必要なファイルをキャッシュする。更新後は管理PWAのタブを閉じて再度開く。
 
 ## 管理範囲
 
