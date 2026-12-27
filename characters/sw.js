@@ -1,15 +1,19 @@
-// Independent cache; never delete or intercept the match application's files.
-const prefix = "shogi-character-studio:" + self.registration.scope + ":";
-const cacheName = prefix + "BUILD_VERSION";
-const assets = FILE_LIST;
-const urls = new Set(assets.map(path => new URL(path,self.registration.scope).href));
-self.addEventListener("install", event => {
-  event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(assets)));
-});
-self.addEventListener("activate", event => {
-  event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith(prefix) && key !== cacheName).map(key => caches.delete(key)))).then(() => self.clients.claim()));
-});
-self.addEventListener("fetch", event => {
-  if (event.request.method !== "GET" || !urls.has(event.request.url)) return;
-  event.respondWith(caches.open(cacheName).then(async cache => (await cache.match(event.request)) || fetch(event.request)));
+// Only the character-management scope and its own caches.
+const prefix="shogi-character-studio:"+self.registration.scope+":";
+const cacheName=prefix+"BUILD_VERSION";
+const files=FILE_LIST;
+const urls=new Set(files.map(path=>new URL(path,self.registration.scope).href));
+self.addEventListener("install",event=>event.waitUntil((async()=>{
+  const cache=await caches.open(cacheName);
+  await cache.addAll(files.map(path=>new Request(new URL(path,self.registration.scope),{cache:"reload"})));
+  await self.skipWaiting();
+})()));
+self.addEventListener("activate",event=>event.waitUntil((async()=>{
+  for(const key of await caches.keys())if(key.startsWith(prefix)&&key!==cacheName)await caches.delete(key);
+  await self.clients.claim();
+})()));
+self.addEventListener("fetch",event=>{
+  const url=new URL(event.request.url);url.hash="";
+  if(event.request.method!=="GET"||!urls.has(url.href))return;
+  event.respondWith((async()=>{const cache=await caches.open(cacheName);return await cache.match(url.href)||fetch(event.request);})());
 });

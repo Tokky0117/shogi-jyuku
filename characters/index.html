@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#172e2b">
+  <meta name="theme-color" content="#f8f7f2">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <title>将棋塾 キャラクター管理</title>
   <link rel="manifest" href="manifest.webmanifest">
@@ -13,40 +13,47 @@
   <script type="module" src="studio.js"></script>
 </head>
 <body>
-  <header class="top"><h1>キャラクター管理</h1><span>v0.1</span></header>
+  <header class="top"><div class="top-inner"><a href="#list" class="brand">キャラクター管理</a><span class="version">v0.2</span></div></header>
   <main>
-    <section class="preview-panel" aria-label="対局プレビュー">
-      <div class="preview-heading">
-        <h2>対局プレビュー</h2>
-        <select id="device" aria-label="プレビュー画面サイズ">
-          <option value="390,844">スマホ 縦</option>
-          <option value="844,390">スマホ 横</option>
-          <option value="1024,768">タブレット</option>
-        </select>
-      </div>
-      <div id="viewport"><div id="preview-wrap"><iframe id="preview" title="対局画面のプレビュー" src="preview.html"></iframe></div></div>
-      <p id="preview-status" role="status">読み込み中…</p>
+    <section id="list-view">
+      <div class="page-heading"><h1>キャラクター一覧</h1><a class="button secondary" href="#types">型の表</a></div>
+      <div id="roster" class="roster"></div>
+      <div class="list-footer"><button class="primary" id="export">現在の設定を出力</button></div>
     </section>
-    <section class="settings" aria-label="キャラクター設定">
-      <div class="selectors">
-        <label>キャラクター<select id="who"></select></label>
-        <label>段級位<select id="rank"></select></label>
-      </div>
-      <h2>モーション</h2>
-      <div id="actions" class="actions"></div>
-      <div class="switches"><label><input id="moving" type="checkbox" checked> アニメーション</label><label><input id="hand" type="checkbox"> 持ち駒を表示</label></div>
-      <p id="motion-info" class="hint"></p>
-      <h2>配置・見え方</h2>
-      <div id="sliders"></div>
-      <label class="mirror"><input type="checkbox" id="mirror"> 左右反転</label>
-      <button id="reset" class="secondary">このキャラの調整を初期化</button>
-      <div class="save">
-        <h2>設定ファイル</h2>
-        <div class="file-actions"><button id="export">書き出し</button><button id="import" class="secondary">読み込み</button></div>
-        <input id="file" type="file" accept=".json,application/json" hidden>
-        <p id="save-status" role="status"></p>
-      </div>
+    <section id="edit-view" hidden>
+      <a class="back" href="#list">‹ 一覧に戻る</a>
+      <div class="page-heading"><h1>キャラクター設定</h1></div>
+      <form id="character-form">
+        <div class="character-editor">
+          <div class="portrait-pane"><div id="current-portrait" class="portrait large" role="img"></div></div>
+          <div class="fields">
+            <label>名前<input id="name" name="name" required maxlength="100" autocomplete="off"></label>
+            <label>属性<input id="attribute" name="attribute" autocomplete="off" maxlength="500"></label>
+            <label>段位<select id="rank" name="rank"></select></label>
+            <label>傾向<select id="tendency" name="tendency"></select></label>
+            <label>型<select id="type" name="type"></select></label>
+          </div>
+        </div>
+        <fieldset class="illustration-field"><legend>イラスト</legend><div id="images" class="image-grid"></div></fieldset>
+        <div class="save-bar"><p class="save-status" id="character-status" role="status"></p><button class="primary" type="submit">保存</button></div>
+      </form>
     </section>
+    <section id="types-view" hidden>
+      <a class="back" href="#list">‹ 一覧に戻る</a>
+      <div class="page-heading"><h1>型の表</h1></div>
+      <form id="type-form">
+        <table id="type-table"><thead><tr><th scope="col">区分</th><th scope="col">状態</th><th scope="col">冷静型</th><th scope="col">活発型</th><th scope="col">バランス型</th></tr></thead><tbody id="type-rows"></tbody></table>
+        <div class="save-bar"><p class="save-status" id="type-status" role="status"></p><button class="primary" type="submit">保存</button></div>
+      </form>
+    </section>
+    <p id="app-status" role="status" class="app-status"></p>
   </main>
+  <dialog id="export-dialog">
+    <div class="dialog-title"><h2>現在の設定</h2><button id="close-export" class="secondary" type="button">閉じる</button></div>
+    <label class="export-label" for="export-text">AIエージェントに共有するJSON</label>
+    <textarea id="export-text" readonly spellcheck="false"></textarea>
+    <div class="dialog-actions"><button id="download" class="secondary">ファイル保存</button><button id="copy" class="primary">コピー</button></div>
+    <p id="export-status" class="save-status" role="status"></p>
+  </dialog>
 </body>
 </html>

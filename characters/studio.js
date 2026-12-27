@@ -1,97 +1,89 @@
-import { rivals } from "../app/rivals.js";
-import { levels } from "../app/search.js";
-import { names, fields, defaults, fresh, encode, decode, storageKey } from "./settings.mjs";
-const $ = id => document.getElementById(id);
-const frame = $("preview");
-let settings = fresh(), action = "even", serial = 0, ready = false;
-const motionNames = { even:"通常", behind:"劣勢", ahead:"優勢", good:"好手への反応", bad:"悪手への反応", win:"勝利", lose:"敗北" };
-try {
-  const saved = localStorage.getItem(storageKey);
-  if (saved) settings = decode(saved);
-  $("save-status").textContent = saved ? "端末の設定を復元しました" : "調整はこの端末に自動保存されます";
-} catch { $("save-status").textContent = "保存済み設定を読み込めませんでした"; }
-$("who").replaceChildren(...rivals.map(([name], id) => new Option(name, id)));
-$("rank").replaceChildren(...levels.map((name, id) => new Option(name, id)));
-$("rank").value = "3";
-$("moving").checked = !matchMedia("(prefers-reduced-motion: reduce)").matches;
-const name = () => names[+$("who").value];
-const active = () => settings[name()];
-function save() {
-  try {
-    localStorage.setItem(storageKey, encode(settings));
-    $("save-status").textContent = "端末に保存済み";
-  } catch { $("save-status").textContent = "端末に保存できません。書き出しで保存してください"; }
+import { ranks,tendencies,types,storageKey,validate,exportSettings } from "./settings.mjs";
+import defaults from "./defaults.js";
+const $=id=>document.getElementById(id);
+const el=(tag,cls,text)=>{const e=document.createElement(tag); if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e;};
+let settings=structuredClone(defaults), currentId=null, dirty=false, renderedHash=null;
+try{const previous=localStorage.getItem(storageKey);if(previous)settings=validate(JSON.parse(previous),defaults);}
+catch{$("app-status").textContent="保存済みの設定を読み込めませんでした。初期設定を表示しています。";}
+function save(next,status){
+  try{const valid=validate(next,defaults);localStorage.setItem(storageKey,JSON.stringify(valid));settings=valid;dirty=false;$(status).textContent="保存しました";return true;}
+  catch(e){$(status).textContent="保存できませんでした："+e.message;return false;}
 }
-function send() {
-  if (!ready) return;
-  frame.contentWindow.postMessage({ type:"studio-config", id:+$("who").value, rank:+$("rank").value,
-    moving:$("moving").checked, hand:$("hand").checked, action, serial, adjustment:active() }, location.origin);
+function portrait(node,id){const image=defaults.illustrations.find(i=>i.id===id);if(!image)return;node.style.backgroundImage='url("'+image.file+'")';node.style.backgroundPosition=(image.column*100/(image.columns-1))+"% "+(image.row*100/(image.rows-1))+"%";node.setAttribute("aria-label",image.name+"のイラスト");}
+function showList(){
+  $("roster").replaceChildren(...settings.characters.map(c=>{
+    const a=el("a","character-card");a.href="#character/"+c.id;
+    const image=el("div","portrait");image.setAttribute("aria-hidden","true");portrait(image,c.illustrationId);
+    const info=el("div");info.append(el("span","char-name",c.name),el("span","char-details",[c.rank||"段位未設定",c.type].join(" ・ ")),el("span","char-details",c.tendency));
+    const arrow=el("span","chevron","›");arrow.setAttribute("aria-hidden","true");a.append(image,info,arrow);return a;
+  }));
 }
-function layout() {
-  const [w,h] = $("device").value.split(",").map(Number);
-  const area = $("viewport"), k = Math.min(area.clientWidth / w, area.clientHeight / h, 1);
-  Object.assign(frame.style, { width:w+"px", height:h+"px", transform:"scale("+k+")" });
-  Object.assign($("preview-wrap").style, { width:w*k+"px", height:h*k+"px" });
+function select(id,choices,value,blank=false){const s=$(id);s.replaceChildren(...(blank?[new Option("未設定","")]:[]),...choices.map(x=>new Option(x,x)));s.value=value??"";}
+function showCharacter(id){
+  const c=settings.characters.find(c=>c.id===id);if(!c){location.hash="#list";return;}
+  currentId=id;$("name").value=c.name;$("attribute").value=c.attribute;
+  select("rank",ranks,c.rank,true);select("tendency",tendencies,c.tendency);select("type",types,c.type);
+  $("character-status").textContent="";portrait($("current-portrait"),c.illustrationId);
+  $("images").replaceChildren(...defaults.illustrations.map(image=>{
+    const label=el("label","image-choice"),input=el("input");
+    input.type="radio";input.name="illustration";input.value=image.id;input.checked=c.illustrationId===image.id;input.setAttribute("aria-label",image.name);
+    input.onchange=()=>portrait($("current-portrait"),image.id);
+    const thumbnail=el("div","portrait");thumbnail.setAttribute("aria-hidden","true");portrait(thumbnail,image.id);
+    label.append(thumbnail,input,el("span","",image.name));return label;
+  }));
 }
-new ResizeObserver(layout).observe($("viewport"));
-$("device").onchange = layout;
-frame.addEventListener("load", () => { ready = true; send(); });
-window.addEventListener("message", e => {
-  if (e.origin !== location.origin || e.source !== frame.contentWindow) return;
-  if (e.data?.type === "preview-ready") { ready = true; send(); }
-  if (e.data?.type === "preview-status") $("preview-status").textContent = e.data.text;
-});
-function updateActions() {
-  const modern = +$("who").value < 3, moving = $("moving").checked;
-  for (const button of $("actions").children) {
-    button.disabled = !moving || (!modern && ["behind","ahead","win","lose"].includes(button.dataset.action));
-    button.setAttribute("aria-pressed", button.dataset.action === action);
+function showTypes(){
+  $("type-status").textContent="";
+  $("type-rows").replaceChildren(...settings.table.map((row,i)=>{
+    const tr=el("tr"),state=el("th","",row.state);state.scope="row";tr.append(el("td","category",row.category),state);
+    for(const type of types){
+      const td=el("td","definition"),label=el("span","mobile-type",type),input=el("textarea");
+      input.value=row.definitions[type];input.dataset.row=i;input.dataset.type=type;input.setAttribute("aria-label",row.state+" "+type);input.rows=3;td.append(label,input);tr.append(td);
+    }
+    return tr;
+  }));
+}
+function route(){
+  const hash=location.hash||"#list";
+  if(dirty&&renderedHash&&hash!==renderedHash&&!confirm("保存していない変更を破棄しますか？")){
+    history.replaceState(null,"",renderedHash);return;
   }
-  $("motion-info").textContent = modern ? "7種類の既存モーション・終局拡大に対応" : "既存の表情・反応のみ（終局拡大なし）";
-  $("zoom").disabled = !modern;
+  dirty=false;renderedHash=hash;
+  const id=hash.startsWith("#character/")?hash.slice(11):null;
+  const page=id?"edit":hash==="#types"?"types":"list";
+  for(const v of ["list","edit","types"])$(v+"-view").hidden=v!==page;
+  if(page==="edit")showCharacter(id);else if(page==="types")showTypes();else showList();
+  window.scrollTo(0,0);
 }
-for (const [key,label] of Object.entries(motionNames)) {
-  const b = document.createElement("button");
-  b.textContent = label; b.dataset.action = key;
-  b.onclick = () => { action = key; serial++; updateActions(); send(); };
-  $("actions").append(b);
-}
-for (const [key,field] of Object.entries(fields)) {
-  const label = document.createElement("label"); label.className = "slider";
-  const title = document.createElement("span"), out = document.createElement("output"), input = document.createElement("input");
-  title.textContent = field.label; out.htmlFor = key; input.id = key; input.type = "range";
-  Object.assign(input, { min:field.min, max:field.max, step:field.step });
-  input.oninput = () => { active()[key] = +input.value; out.textContent = input.value + field.unit; save(); send(); };
-  label.append(title,out,input); $("sliders").append(label);
-}
-function reflect() {
-  for (const [key,field] of Object.entries(fields)) {
-    $(key).value = active()[key];
-    $(key).previousElementSibling.textContent = active()[key] + field.unit;
-  }
-  $("mirror").checked = active().mirror; updateActions(); send();
-}
-$("who").onchange = () => { action = "even"; serial++; reflect(); };
-$("rank").onchange = () => { action = "even"; serial++; reflect(); };
-$("moving").onchange = () => { action = "even"; serial++; reflect(); };
-$("hand").onchange = send;
-$("mirror").onchange = () => { active().mirror = $("mirror").checked; save(); send(); };
-$("reset").onclick = () => { settings[name()] = defaults(); save(); reflect(); };
-$("export").onclick = () => {
-  const url = URL.createObjectURL(new Blob([encode(settings)], {type:"application/json"}));
-  const link = document.createElement("a"); link.href = url; link.download = "character-adjustments.json";
-  link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+addEventListener("hashchange",route);
+$("character-form").addEventListener("input",()=>{dirty=true;$("character-status").textContent="未保存の変更があります";});
+$("type-form").addEventListener("input",()=>{dirty=true;$("type-status").textContent="未保存の変更があります";});
+$("character-form").onsubmit=e=>{
+  e.preventDefault();
+  const next=structuredClone(settings),c=next.characters.find(c=>c.id===currentId);
+  Object.assign(c,{name:$("name").value,attribute:$("attribute").value,rank:$("rank").value||null,tendency:$("tendency").value,type:$("type").value,illustrationId:new FormData(e.target).get("illustration")});
+  save(next,"character-status");
 };
-$("import").onclick = () => $("file").click();
-$("file").onchange = async () => {
-  const file = $("file").files[0]; if (!file) return;
-  try {
-    if (file.size > 100000) throw Error("設定ファイルが大きすぎます");
-    settings = decode(await file.text()); save(); reflect();
-  } catch (e) { $("save-status").textContent = "読み込み失敗：" + e.message; }
-  finally { $("file").value = ""; }
+$("type-form").onsubmit=e=>{
+  e.preventDefault();const next=structuredClone(settings);
+  for(const input of $("type-rows").querySelectorAll("textarea"))next.table[+input.dataset.row].definitions[input.dataset.type]=input.value;
+  save(next,"type-status");
 };
-reflect(); layout();
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(() => {
-  $("save-status").textContent = "オフライン対応の準備に失敗しました";
-});
+addEventListener("beforeunload",e=>{if(dirty){e.preventDefault();e.returnValue="";}});
+const dialog=$("export-dialog");
+$("export").onclick=()=>{$("export-text").value=exportSettings(settings);$("export-status").textContent="";dialog.showModal();};
+$("close-export").onclick=()=>dialog.close();
+$("copy").onclick=async()=>{
+  const text=$("export-text");try{await navigator.clipboard.writeText(text.value);$("export-status").textContent="コピーしました";}
+  catch{text.focus();text.select();if(document.execCommand("copy"))$("export-status").textContent="コピーしました";else $("export-status").textContent="選択した設定をコピーしてください。";}
+};
+$("download").onclick=()=>{
+  const url=URL.createObjectURL(new Blob([$("export-text").value],{type:"application/json"}));const a=el("a");a.href=url;a.download="character-settings.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+route();
+if("serviceWorker" in navigator){
+  const hadController=!!navigator.serviceWorker.controller;
+  let reloaded=false;
+  navigator.serviceWorker.addEventListener("controllerchange",()=>{if(hadController&&!reloaded&&!dirty){reloaded=true;location.reload();}});
+  navigator.serviceWorker.register("./sw.js",{updateViaCache:"none"}).catch(()=>{$("app-status").textContent="オフライン対応の準備に失敗しました";});
+}
