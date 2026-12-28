@@ -6140,8 +6140,6 @@ async function finish(winner, reason) {
     clearTimeout(flashTimer);
     $("table").inert = true;
     drawBoard();
-    $("ply").textContent = index + "\u624B\u76EE";
-    $("turn").textContent = g.result;
     $("last").textContent = reason;
     delete $("stage").dataset.verdict;
     await actor.outcome(winner !== g.side);
@@ -6219,10 +6217,8 @@ function bookStar() {
 var exitWithoutRecord = () => game.moves.length <= 20;
 function renderLive() {
   $("resign").textContent = exitWithoutRecord() ? "\u7D42\u4E86" : "\u6295\u4E86";
-  $("turn").textContent = (human() ? "\u3042\u306A\u305F\u306E\u624B\u756A" : "\u76F8\u624B\u306E\u624B\u756A") + (record.position.checked ? "\n\u738B\u624B" : "");
-  $("ply").textContent = index + "\u624B\u76EE";
   if (!$("stage").dataset.verdict)
-    $("last").textContent = index ? record.current.displayText : "";
+    $("last").textContent = record.position.checked ? "\u738B\u624B" : "";
   const s = positionValue(game, index);
   if (s) actor?.score(value(s) * (game.side === "black" ? -1 : 1));
   const score = $("liveEval");

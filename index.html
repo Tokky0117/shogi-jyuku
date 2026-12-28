@@ -25,7 +25,7 @@
           ><button data-go="tasks">宿題</button>
           <button data-go="settings">設定</button>
         </nav>
-        <small id="appVersion">v0.4</small>
+        <small id="appVersion">v0.5</small>
       </section>
       <section id="setup" class="panel" hidden>
         <header>
@@ -98,7 +98,7 @@
       <section id="table" hidden>
         <div id="stage">
           <div id="backdrop"></div>
-          <div id="status"><span id="ply"></span><span id="last"></span></div>
+          <span id="last" role="status"></span>
           <div id="opponent">
             <strong id="name"></strong><span id="strength"></span>
             <span id="opening"><span id="tendency"></span>
@@ -133,16 +133,13 @@
         <div id="controls">
           <div id="livePanel">
             <div id="actions">
-              <button id="suspend">中断</button>
-              <button id="resign">終了</button>
-            </div>
-            <div id="bookmark">
               <button id="mark" aria-label="要検討" title="要検討">
                 <svg width="22" height="26" viewBox="0 0 22 26" aria-hidden="true">
                   <path d="M3 2H19V24L11 18L3 24Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
                 </svg>
               </button>
-              <strong id="turn"></strong>
+              <button id="suspend">中断</button>
+              <button id="resign">終了</button>
             </div>
             <span id="liveEval"></span>
           </div>
