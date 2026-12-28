@@ -90,9 +90,11 @@ test("all four materials keep seven types in three rows with board-sized pieces"
     }));
   });
   for (const skin of ["hinoki", "kaya", "lacquer", "marble"]) {
-    await page.click("#title [data-go=settings]");
-    await page.click('#skins [data-skin="' + skin + '"]');
-    await page.click("#settingsBack");
+    await page.evaluate(skin=>{
+      const g=JSON.parse(localStorage.getItem("jyuku:playing"));
+      g.rival={hinoki:0,kaya:1,marble:2,lacquer:3}[skin];
+      localStorage.setItem("jyuku:playing",JSON.stringify(g));
+    },skin);
     await page.click("#title [data-go=setup]");
     await page.click("#start");
     await page.waitForSelector("#lower .stone");
@@ -110,6 +112,24 @@ test("all four materials keep seven types in three rows with board-sized pieces"
     }), [[3,3,1],true,true,"0.8"]);
     await page.click("#suspend");
   }
+  await page.evaluate(async()=>{
+    const {archive,restore}=await import("./storage.js");
+    const g=restore();
+    await archive({...g,result:"負け",reason:"投了",finished:Date.now()});
+    location.hash="page=review&id=seven&ply="+g.moves.length;
+  });
+  await page.waitForSelector("#below .stone");
+  for (const area of ["#lower","#upper"]) {
+    const hand=await page.evaluate(selector=>{
+      const box=document.querySelector("#board .stone").getBoundingClientRect();
+      const list=[...document.querySelectorAll(selector+" .stone")].map(e=>e.getBoundingClientRect());
+      return [list.length,new Set(list.map(r=>r.y)).size,
+        list.every(r=>Math.abs(r.width-box.width)<.1 && Math.abs(r.height-box.height)<.1)];
+    },area);
+    assert.deepEqual(hand,[7,1,true]);
+    await page.click("#flipBoard");
+  }
+
 });
 
 test("fixed app blocks pinch gestures and aligns the lower controls", async t => {

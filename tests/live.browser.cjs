@@ -98,6 +98,7 @@ test("live only, offline resumption, archive before zoom and static replay", asy
     );
   });
   if (process.env.CAPTURE) await p.screenshot({ path: process.env.CAPTURE });
+  await p.tap("#analyze");
   await p.waitForSelector("#still .actor");
   assert.equal(await p.locator(".puppet,.final-pose").count(), 0);
   await p.emulateMedia({ reducedMotion: "reduce" });
@@ -156,6 +157,7 @@ test("v2 migration clears stale homework and retains confirmed mistakes, marks a
   });
   await p.goto(base);
   await p.tap("[data-go=tasks]");
+  await p.tap("#exercises .history");
   await p.waitForSelector("#solution");
   assert.equal(await p.locator("#another").innerText(), "もう一度");
   await p.tap('[data-square="7g"]');
@@ -176,8 +178,8 @@ test("title settings, 20-ply suspension and exit without archive", async (t) => 
   const p = await open(t);
   await p.goto(base);
   await p.tap("#title [data-go=settings]");
-  assert.equal(await p.locator("#skins button").count(), 4);
-  await p.tap('#skins [data-skin="marble"]');
+  assert.equal(await p.locator("#skins button").count(), 0);
+  await p.evaluate(()=>localStorage.setItem("jyuku:skin","marble"));
   await p.reload();
   await p.tap("#settingsBack");
   await require("./position.cjs")(p, 20);
@@ -185,7 +187,7 @@ test("title settings, 20-ply suspension and exit without archive", async (t) => 
     await p.tap("#title [data-go=setup]");
     await p.tap("#start");
     await p.waitForSelector("#resign");
-    assert.equal(await p.locator("#table").getAttribute("data-skin"), "marble");
+    assert.equal(await p.locator("#table").getAttribute("data-skin"), "kaya");
     assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem("jyuku:playing")).moves.length), 20);
     assert.equal(await p.locator("#ply, #turn, #last:visible").count(), 0);
     assert.equal(await p.locator("#resign").innerText(), "終了");

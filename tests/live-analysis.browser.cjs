@@ -98,6 +98,7 @@ test("review marks book positions, not a score's source or the previous board",a
   await page.waitForFunction(()=>document.querySelector("#score")?.textContent.includes("★"));
   assert.match(await page.locator("#score").innerText(),/★\s*0/);
   await page.locator("#lines button").first().tap();
+  await page.tap("#continuation .preview");
   await page.waitForSelector("#branch");
   assert.doesNotMatch(await page.locator("#score").innerText(),/★/);
   await page.waitForTimeout(300);

@@ -1,3 +1,4 @@
+import { materials, results, tally, lost500 } from "./results.js";
 import {
   Record,
   Position,
@@ -8,14 +9,35 @@ import {
   reverseColor,
   judgeJishogiDeclaration,
 } from "tsshogi";
-import { lookup, hasBookPosition, cacheBooks, bookCache, partitions } from "./books";
+import {
+  lookup,
+  hasBookPosition,
+  cacheBooks,
+  bookCache,
+  partitions,
+} from "./books";
 import { strategies } from "./strategies";
 const strategyName = (id) =>
   strategies[id] || (id === "none" ? "定跡なし" : "おまかせ");
 import { Search, levels, opponent, choose } from "./search.js";
-import { discard, restore, snapshot, archive, list, loadGame, backup, mergeGames } from "./storage.js";
+import {
+  discard,
+  restore,
+  snapshot,
+  archive,
+  list,
+  loadGame,
+  backup,
+  mergeGames,
+} from "./storage.js";
 import { Analyst, LiveAnalyst, grade, value } from "./analysis.js";
-import { settled, positionValue, reuseCandidateValue, validBookSet, validBookValue } from "./judgment.js";
+import {
+  settled,
+  positionValue,
+  reuseCandidateValue,
+  validBookSet,
+  validBookValue,
+} from "./judgment.js";
 import { gestureMs } from "./motion.js";
 import { animate, reduceMotion } from "./actor.js";
 import { rivals, opening, dress } from "./rivals.js";
@@ -34,6 +56,10 @@ function button(text, cls, action) {
 const label = (c) => (c === "black" ? "▲ 先手" : "△ 後手");
 const ranks = "一二三四五六七八九";
 const cpu = new Search();
+let flipped = false,
+  wheelTimer,
+  selectedMove,
+  dragId;
 let game,
   record,
   screen,
@@ -60,7 +86,7 @@ let game,
 const ongoing = () => game && !game.result;
 const human = () =>
   game &&
-  record.position.color === game.side &&
+  (screen === "tasks" || record.position.color === game.side) &&
   ((screen === "live" && ongoing()) || (screen === "tasks" && solving));
 const person = (g) => rivals[g.rival]?.[0] || "CPU";
 const about = (g) => person(g) + " " + levels[g.level];
@@ -147,12 +173,13 @@ function change(view) {
   for (const el of document.querySelectorAll("#app > section"))
     el.hidden = el.id !== (playing ? "table" : view);
   if (!playing) return;
+  $("table").dataset.skin = materials[game.rival] || "hinoki";
   if (view === "live") {
     $("stage").append($("upper"));
     $("livePanel").prepend($("lower"));
   } else {
-    $("arena").prepend($("upper"));
-    $("arena").append($("lower"));
+    $("above").append($("upper"));
+    $("below").prepend($("lower"));
   }
   for (const [id, name] of Object.entries({
     stage: "live",
@@ -167,12 +194,16 @@ function change(view) {
 }
 let remaining, bookMarker;
 function leave(nextPage) {
+  clearTimeout(wheelTimer);
+  $("outcome").close();
+  flipped = false;
+  dragId = null;
   bookMarker = null;
   if (screen === "live" || screen === "review") save();
   if (nextPage === "review" || nextPage === "live" || nextPage === "tasks") {
     remaining?.pause();
     remaining = null;
-  } else if (analyst && game?.result) {
+  } else if (screen === "review" && analyst && game?.result) {
     // Finish marked positions and mistakes while browsing the index.
     const g = game;
     remaining = analyst;
@@ -234,12 +265,7 @@ async function routePage() {
       }
       const games = await list();
       if (token !== generation) return;
-      if (name === "tasks") {
-        taskList = games.flatMap((g) =>
-          g.problems.map((ply) => ({ id: g.id, ply })),
-        );
-        return nextTask(0);
-      }
+      if (name === "tasks") return await showHomework(games, token);
       currentGames = games;
       change("archive");
       renderArchive();
@@ -279,6 +305,12 @@ function showRival(id) {
   rival = (id + 8) % 8;
   const [name, type, book] = rivals[rival];
   $("rivalName").textContent = name;
+  const material = materials[rival];
+  $("material").dataset.skin = material;
+  $("material").replaceChildren(
+    stone("王"),
+    node("span", sets[material] + "の盤と駒"),
+  );
   $("style").textContent = type + (book ? "　" + strategies[book] : "");
   dress($("profile"), rival, +$("level").value);
   $("roster").replaceChildren(
@@ -355,7 +387,9 @@ function resume(data) {
   $("table").dataset.rival = game.rival;
   $("name").textContent = person(game);
   $("strength").textContent = levels[game.level];
-  $("tendency").textContent = tendency.replace(/(急戦|持久戦)派$/, "").replace("バランス派", "・バランス");
+  $("tendency").textContent = tendency
+    .replace(/(急戦|持久戦)派$/, "")
+    .replace("バランス派", "・バランス");
   $("opening").setAttribute("aria-label", tendency);
   $("trait").style.display = /急戦|持久戦/.test(tendency) ? "" : "none";
   $("sword").style.display = tendency.includes("急戦") ? "" : "none";
@@ -400,7 +434,22 @@ function stone(name, flip = false) {
 }
 function drawBoard() {
   const p = record.position;
-  const bottom = game.side;
+  const bottom =
+    screen === "tasks"
+      ? task.side
+      : flipped
+        ? reverseColor(game.side)
+        : game.side;
+  for (const [id, color] of [
+    ["topName", reverseColor(bottom)],
+    ["bottomName", bottom],
+  ]) {
+    $(id).textContent =
+      (color === "black" ? "▲" : "△") +
+      (color === game.side ? "あなた" : person(game));
+    $(id).ariaLabel =
+      label(color) + " " + (color === game.side ? "あなた" : person(game));
+  }
   const flip = bottom === "white";
   const cells = flip ? [...Square.all].reverse() : Square.all;
   const last = record.current.move?.to;
@@ -447,8 +496,7 @@ function drawBoard() {
         select(t === selection ? null : t),
       );
       el.setAttribute("aria-label", glyph(t) + n + "枚");
-      if (screen === "live") el.append(stone(glyph(t), c !== bottom));
-      else el.textContent = glyph(t);
+      el.append(stone(glyph(t), c !== bottom));
       if (n > 1) el.append(node("sup", n));
       el.disabled = c !== bottom || !human();
       area.append(el);
@@ -501,13 +549,20 @@ async function cpuTurn(since) {
       try {
         const moves = await Promise.race([
           lookup(p, "peta"),
-          new Promise((_, reject) => { timer = setTimeout(reject, Math.max(0, Math.min(1500, since + 9800 - performance.now()))); }),
+          new Promise((_, reject) => {
+            timer = setTimeout(
+              reject,
+              Math.max(0, Math.min(1500, since + 9800 - performance.now())),
+            );
+          }),
         ]);
         const row = moves[0];
         if (row) base = { move: row.pv[0], score: row.score };
       } catch {
         if (valid()) notice("定跡を取得できないため通常探索を使います。");
-      } finally { clearTimeout(timer); }
+      } finally {
+        clearTimeout(timer);
+      }
     }
     if (!valid()) return;
     const settings = opponent(level);
@@ -515,25 +570,37 @@ async function cpuTurn(since) {
       settings.book = { sfen: p.getSFEN(index + 1), base };
       settings.count = 1;
     }
-    return new Promise(resolve => cpu.run(
-      positionCommand(index),
-      settings,
-      (rows, best) => resolve(choose(rows, best, level)),
-      null,
-      () => resolve(undefined),
-      Math.max(1, 9800 - (performance.now() - since)),
-    ));
+    return new Promise((resolve) =>
+      cpu.run(
+        positionCommand(index),
+        settings,
+        (rows, best) => resolve(choose(rows, best, level)),
+        null,
+        () => resolve(undefined),
+        Math.max(1, 9800 - (performance.now() - since)),
+      ),
+    );
   };
-  const [usi] = await Promise.all([decide().catch(() => { if (valid()) cpu.stop(); }), evaluation.catch(() => { if (valid()) evaluator.pause(); })]);
+  const [usi] = await Promise.all([
+    decide().catch(() => {
+      if (valid()) cpu.stop();
+    }),
+    evaluation.catch(() => {
+      if (valid()) evaluator.pause();
+    }),
+  ]);
   if (!valid()) return;
   const delay = 520 - (performance.now() - since);
-  if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay));
+  if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
   if (!valid()) return;
   if (usi === "resign") return finish(game.side, "CPU投了");
   if (usi === "win") return finish(p.color, "入玉宣言勝ち");
   const move = usi && p.createMoveByUSI(usi);
   if (move && p.isValidMove(move)) play(move);
-  else notice("CPUの思考に失敗しました。再読み込みするとこの局面から再開できます。");
+  else
+    notice(
+      "CPUの思考に失敗しました。再読み込みするとこの局面から再開できます。",
+    );
 }
 
 async function finish(winner, reason) {
@@ -555,7 +622,9 @@ async function finish(winner, reason) {
     };
   try {
     snapshot(g);
-  } catch { /* Still try the independent IndexedDB write. */ }
+  } catch {
+    /* Still try the independent IndexedDB write. */
+  }
   try {
     await archive(g);
   } catch {
@@ -571,7 +640,63 @@ async function finish(winner, reason) {
     delete $("stage").dataset.verdict;
     await actor.outcome(winner !== g.side);
   }
-  if (token === epoch) navigate("review", { id: g.id, ply: index }, true);
+  if (token !== epoch) return;
+  drawBoard();
+  $("outcomeTitle").textContent = g.result;
+  $("outcomeSummary").textContent =
+    about(g) +
+    "　" +
+    index +
+    "手 " +
+    reason +
+    (g.startPly != null ? "（途中局面から）" : "");
+  $("outcome").showModal();
+}
+$("outcome").oncancel = (e) => e.preventDefault();
+$("analyze").onclick = () =>
+  navigate("review", { id: game.id, ply: index }, true);
+$("toTitle").onclick = () => navigate("title", {}, true);
+$("rematch").onclick = () => launch(game.startPly);
+$("practice").onclick = () => launch(index);
+function launch(startPly) {
+  try {
+    if (restore()) return notice("中断中の対局を終了してから開始してください");
+    const moves = game.moves.slice(0, startPly ?? 0);
+    if (variation) moves.push(...variation.moves.slice(0, variation.step));
+    const next = {
+      id: crypto.randomUUID(),
+      side: game.side,
+      level: game.level,
+      rival: game.rival ?? 0,
+      effects: game.effects !== false,
+      book: game.book ?? opening(game.rival ?? 0),
+      moves,
+      marks: [],
+      scores: {},
+      started: Date.now(),
+    };
+    if (startPly != null) {
+      const r = buildRecord(next);
+      if (
+        r.repetition ||
+        !hasMove(r.position) ||
+        judgeJishogiDeclaration("general27", r.position, r.position.color) ===
+          "win"
+      )
+        return notice("終局した局面からは開始できません");
+      next.startPly = moves.length;
+      next.scores = Object.fromEntries(
+        Object.entries(game.scores).filter(([p]) => +p <= startPly),
+      );
+    }
+    snapshot(next);
+  } catch {
+    if ($("outcome").open)
+      $("outcomeSummary").textContent = "対局を開始できませんでした";
+    else notice("対局を開始できませんでした");
+    return;
+  }
+  navigate("live", {}, true);
 }
 function mark() {
   if (!ongoing()) return;
@@ -633,20 +758,25 @@ function reactToMove() {
 // shard cache as analysis; a stale lookup can never mark a different board.
 function bookStar() {
   const sfen = record.position.sfen.split(" ").slice(0, 3).join(" ");
-  const known = (!variation || variation.step === 0) && !!game.scores[index]?.book;
+  const known =
+    (!variation || variation.step === 0) && !!game.scores[index]?.book;
   if (bookMarker?.sfen !== sfen) {
-    const state = bookMarker = { sfen, hit: known };
-    if (!known) hasBookPosition(sfen).then(hit => {
-      if (bookMarker !== state || !hit) return;
-      state.hit = true;
-      if (screen === "live") renderLive();
-      else if (screen === "review") renderInfo();
-    }).catch(() => {}); // No marker for an unconfirmed position.
+    const state = (bookMarker = { sfen, hit: known });
+    if (!known)
+      hasBookPosition(sfen)
+        .then((hit) => {
+          if (bookMarker !== state || !hit) return;
+          state.hit = true;
+          if (screen === "live") renderLive();
+          else if (screen === "review") renderInfo();
+        })
+        .catch(() => {}); // No marker for an unconfirmed position.
   }
   if (known) bookMarker.hit = true;
   return bookMarker.hit ? "★ " : "";
 }
-const exitWithoutRecord = () => game.moves.length <= 20;
+const exitWithoutRecord = () =>
+  game.startPly == null && game.moves.length <= 20;
 function renderLive() {
   $("resign").textContent = exitWithoutRecord() ? "終了" : "投了";
   if (!$("stage").dataset.verdict)
@@ -654,7 +784,11 @@ function renderLive() {
   const s = positionValue(game, index);
   if (s) actor?.score(value(s) * (game.side === "black" ? -1 : 1));
   const score = $("liveEval");
-  score.textContent = (s?.book ? "先手の定跡値 " : "先手の評価値 ") + bookStar() + format(s) + (s?.inherited ? "（引継ぎ）" : "");
+  score.textContent =
+    (s?.book ? "先手の定跡値 " : "先手の評価値 ") +
+    bookStar() +
+    format(s) +
+    (s?.inherited ? "（引継ぎ）" : "");
   score.classList.toggle("compact", score.textContent.length > 14);
   const flag = game.marks.includes(index);
   $("mark").ariaLabel = flag ? "要検討に記録済み" : "要検討";
@@ -669,6 +803,8 @@ function openReview(data, ply) {
   game = data;
   change("review");
   $("result").textContent = game.result;
+  $("flipBoard").setAttribute("aria-pressed", false);
+  game.marks.sort((a, b) => a - b);
   $("oppText").textContent = about(game);
   dress($("still"), game.rival, game.level);
   const p = new Position();
@@ -684,9 +820,9 @@ function openReview(data, ply) {
   $("moves").replaceChildren(
     ...titles.map((name, i) => {
       const b = button(
-        (i ? i + " " : "") + name,
+        (i ? i + " " : "") + name + (i === game.startPly ? " 開始" : ""),
         "move",
-        () => seek(i),
+        () => centerMove(i),
       );
       b.dataset.ply = i;
       if (game.marks.includes(i)) {
@@ -699,62 +835,160 @@ function openReview(data, ply) {
   analyst = new Analyst(game, update, analysisOptions);
   seek(ply);
 }
-function centerMove() {
+function centerMove(ply = index) {
   const moves = $("moves");
-  const active = moves.children[index];
-  if (!active) return;
-  moves.scrollTop = active.offsetTop + (active.offsetHeight - moves.clientHeight) / 2;
+  const row = moves.firstElementChild;
+  if (!row || screen !== "review") return;
+  const h = row.getBoundingClientRect().height;
+  moves.style.setProperty(
+    "--gutter",
+    Math.max(0, (moves.clientHeight - h) / 2) + "px",
+  );
+  moves.scrollTop = h * ply;
+  scheduleWheel();
 }
+function scheduleWheel() {
+  clearTimeout(wheelTimer);
+  if (screen !== "review" || !game) return;
+  const moves = $("moves");
+  const h = moves.firstElementChild.getBoundingClientRect().height;
+  const ply = Math.min(
+    game.moves.length,
+    Math.max(0, Math.round(moves.scrollTop / h)),
+  );
+  moves.querySelector(".chosen")?.classList.remove("chosen");
+  moves.children[ply].classList.add("chosen");
+  if (ply !== index) wheelTimer = setTimeout(() => seek(ply), 200);
+}
+$("moves").onscroll = scheduleWheel;
+$("flipBoard").onclick = () => {
+  flipped = !flipped;
+  $("flipBoard").setAttribute("aria-pressed", flipped);
+  drawBoard();
+};
 function seek(ply) {
-  if (screen !== "review" || ply < 0 || ply > game.moves.length) return;
-  if (analyst.ply != null) save();
+  if (screen !== "review" || !game || ply < 0 || ply > game.moves.length)
+    return;
+  clearTimeout(wheelTimer);
+  selectedMove = null;
+  if (saveTimer) save();
   variation = null;
   index = ply;
   record = buildRecord(game, ply);
-  route.set("ply", ply);
-  history.replaceState(null, "", "#" + route);
+  // Preview during a drag without restarting a search at every crossed move.
+  if (dragId == null) {
+    route.set("ply", ply);
+    history.replaceState(null, "", "#" + route);
+    analyst.focus(ply, true);
+  }
   $("prev").disabled = !ply;
   $("next").disabled = ply === game.moves.length;
   $("moves").querySelector("[aria-current]")?.removeAttribute("aria-current");
   $("moves").children[index].setAttribute("aria-current", "step");
-  analyst.focus(ply, true);
   render();
   centerMove();
 }
+const graphLeft = 33,
+  graphRight = 7;
 function plot() {
   const c = $("graph"),
     scale = window.devicePixelRatio || 1;
   const w = c.clientWidth,
-    h = c.clientHeight;
+    h = c.clientHeight,
+    n = game.moves.length;
   if (!w || !h) return;
   c.width = w * scale;
   c.height = h * scale;
+  c.setAttribute("aria-valuemax", n);
+  c.setAttribute("aria-valuenow", index);
   const ctx = c.getContext("2d");
   ctx.scale(scale, scale);
-  const x = (p) => 5 + ((w - 10) * p) / (game.moves.length || 1);
-  const y = (s) => h / 2 - (h / 2 - 5) * Math.tanh(value(s.preview || s) / 1000);
-  const stroke = (a, b, c, d, color, width) => {
+  const x = (p) => graphLeft + ((w - graphLeft - graphRight) * p) / (n || 1);
+  const pad = h > 100 ? 18 : 10;
+  const y = (v) => h / 2 - (h / 2 - pad) * Math.min(1, Math.max(-1, v / 2000));
+  const line = (a, b, d, e, color, width = 1) => {
     ctx.strokeStyle = color;
     ctx.lineWidth = width;
     ctx.beginPath();
     ctx.moveTo(a, b);
-    ctx.lineTo(c, d);
+    ctx.lineTo(d, e);
     ctx.stroke();
   };
-  stroke(0, h / 2, w, h / 2, "#a6b7ae", 1);
-  stroke(x(index), 0, x(index), h, "#a63c27", 1.3);
-  const s = Array.from({ length: game.moves.length + 1 }, (_, p) => positionValue(game, p));
-  for (let i = 0; i <= game.moves.length; i++) {
-    if (!s[i]) continue;
-    if (s[i - 1]) stroke(x(i - 1), y(s[i - 1]), x(i), y(s[i]), "#185746", 1.6);
-    ctx.fillStyle = "#185746";
-    ctx.fillRect(x(i) - 1.6, y(s[i]) - 1.6, 3.2, 3.2);
+  ctx.font = "10px system-ui";
+  ctx.textAlign = "right";
+  ctx.textBaseline = "middle";
+  for (const v of [2000, 1000, 0, -1000, -2000]) {
+    line(x(0), y(v), w, y(v), v ? "#deceaf" : "#a89071");
+    ctx.fillStyle = "#6b523c";
+    if (h >= 96 || !(v % 2000)) ctx.fillText(v, graphLeft - 4, y(v));
   }
-  if (s[index]) {
-    ctx.fillStyle = "#a63c27";
-    ctx.fillRect(x(index) - 4, y(s[index]) - 4, 8, 8);
+  const scores = Array.from({ length: n + 1 }, (_, i) => {
+    const s = positionValue(game, i);
+    return s && value(s);
+  });
+  const bad = [];
+  for (let i = 0; i <= n; i++) {
+    if (scores[i] == null) continue;
+    if (scores[i - 1] != null)
+      line(x(i - 1), y(scores[i - 1]), x(i), y(scores[i]), "#61422a", 1.6);
+    ctx.fillStyle = "#61422a";
+    ctx.fillRect(x(i) - 1.3, y(scores[i]) - 1.3, 2.6, 2.6);
+    if (lost500(scores[i - 1], scores[i], i)) bad.push(i);
   }
+  line(x(index), 0, x(index), h, "#156592", 1.8);
+  if (scores[index] != null) {
+    ctx.fillStyle = "#156592";
+    ctx.fillRect(x(index) - 4, y(scores[index]) - 4, 8, 8);
+  }
+  for (const i of bad) {
+    ctx.beginPath();
+    ctx.arc(x(i), y(scores[i]), 3.6, 0, 2 * Math.PI);
+    ctx.fillStyle = "#bf3523";
+    ctx.fill();
+    ctx.strokeStyle = "#fff7e6";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+  if (bad.length && h > 100) {
+    ctx.fillStyle = "#9e3624";
+    ctx.textBaseline = "top";
+    ctx.fillText("● 500点以上の損失", w - 6, 3);
+  }
+  c.ariaLabel =
+    "先手の評価値グラフ。500点以上の損失 " +
+    (bad.length ? bad.join("、") + "手目" : "なし");
 }
+function scrub(e) {
+  const rect = $("graph").getBoundingClientRect();
+  const fraction =
+    (e.clientX - rect.left - graphLeft) / (rect.width - graphLeft - graphRight);
+  const ply = Math.round(
+    Math.max(0, Math.min(1, fraction)) * game.moves.length,
+  );
+  if (index !== ply || variation) seek(ply);
+  else centerMove();
+}
+$("graph").onpointerdown = (e) => {
+  if (!e.isPrimary) return;
+  analyst.pause();
+  dragId = e.pointerId;
+  $("graph").setPointerCapture(dragId);
+  scrub(e);
+};
+$("graph").onpointermove = (e) => {
+  if (e.pointerId === dragId) scrub(e);
+};
+$("graph").onlostpointercapture = () => {
+  if (dragId == null) return;
+  dragId = null;
+  seek(index);
+};
+$("graph").onkeydown = (e) => {
+  if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+    e.preventDefault();
+    seek(index + (e.key === "ArrowLeft" ? -1 : 1));
+  }
+};
 function renderInfo() {
   const direct = game.scores[index];
   const s = direct?.book && !validBookSet(direct) ? undefined : direct,
@@ -762,62 +996,101 @@ function renderInfo() {
     busy = analyst.jobs.some((j) => j?.ply === index);
   const pending = $("pending");
   const done = !busy && !s?.preview && settled(s);
-  const status = busy ? "解析中" : done ? "完了" : positionScore ? "暫定" : "未取得";
+  const status = busy
+    ? "解析中"
+    : done
+      ? "完了"
+      : positionScore
+        ? "暫定"
+        : "未取得";
   pending.dataset.state = busy ? "busy" : done ? "done" : "incomplete";
-  pending.textContent = (variation ? "本譜 " : positionScore?.inherited ? "引継ぎ " : validBookSet(s) ? "定跡 " : "") + status;
+  pending.textContent =
+    (variation
+      ? "本譜 "
+      : positionScore?.inherited
+        ? "引継ぎ "
+        : validBookSet(s)
+          ? "定跡 "
+          : "") + status;
   const shown = variation?.row || positionScore;
   $("scoreTitle").textContent = variation ? "候補（先手基準）" : "先手の評価値";
   $("score").textContent = bookStar() + format(shown);
-  $("candidateTitle").textContent = s?.book ? "定跡の候補手" :
-    s?.preview ? "候補手（更新中）" : "候補手";
   $("comment").textContent = grade(game, index);
   $("pins").hidden = !game.marks.length;
-  $("pins").textContent = game.marks.includes(index) ? "要検討" : "要検討へ";
+  $("pins").textContent = "付箋へ";
+  $("savePoint").setAttribute("aria-pressed", game.marks.includes(index));
+  $("savePoint").lastElementChild.textContent = game.marks.includes(index)
+    ? "保存済み"
+    : "局面保存";
+  $("savePoint").disabled = !!variation;
+  $("practice").disabled = !variation && positionScore?.unit === "end";
+  $("balance").firstElementChild.style.width =
+    (shown ? 100 / (1 + Math.exp(-value(shown) / 600)) : 50) + "%";
+  $("balance").classList.toggle("unknown", !shown);
   plot();
   $("branch").hidden = !variation;
   $("suggestions").hidden = !!variation;
   if (variation) return;
   const rows = (s?.lines || (s?.pv ? [s] : [])).slice(0, 3);
-  const key = JSON.stringify([game.id, index, rows.map(r => r.pv.slice(0, 8))]);
-  const lines = $("lines");
-  if (lines.dataset.key !== key) {
-    lines.dataset.key = key;
-    lines.replaceChildren(...rows.flatMap((row, i) => {
-      // Decode independently so formatting a continuation never advances the board.
-      const p = record.position.clone();
-      const moves = [], cells = [];
-      for (const usi of row.pv.slice(0, 8)) {
-        const move = p.createMoveByUSI(usi);
-        if (!move || !p.isValidMove(move)) break;
-        const text = formatMove(p, move, { compatible: true });
-        const cell = node("span", "", "pvMove");
-        const piece = text.slice(3);
-        cell.append(node("span", text.slice(0, 3)), node("span", piece));
-        if (piece.length > 3) cell.lastChild.style.transform = "scaleX(" + 3 / piece.length + ")";
-        cells.push(cell);
-        moves.push(usi);
-        p.doMove(move);
-      }
-      if (!moves.length) return [];
-      const b = button("", "candidate", () => {
-        const current = game.scores[index];
-        const line = current.lines?.[i] || current;
-        variation = { moves, step: 0, row: line, book: current.book };
-        step(1);
+  const lines = $("lines"),
+    continuation = $("continuation");
+  const key = JSON.stringify([game.id, index, rows, selectedMove, busy]);
+  if (lines.dataset.key === key) return;
+  lines.dataset.key = key;
+  lines.replaceChildren();
+  continuation.replaceChildren();
+  const selected = Math.max(
+    0,
+    rows.findIndex((row) => row.pv[0] === selectedMove),
+  );
+  rows.forEach((row, i) => {
+    const p = record.position.clone(),
+      moves = [],
+      texts = [];
+    for (const usi of row.pv.slice(0, 8)) {
+      const move = p.createMoveByUSI(usi);
+      if (!move || !p.isValidMove(move)) break;
+      texts.push(formatMove(p, move, { compatible: true }));
+      moves.push(usi);
+      p.doMove(move);
+    }
+    if (!moves.length) return;
+    const preview = (n) => {
+      variation = { moves, step: 0, row, book: s.book };
+      step(n);
+    };
+    const b = button("", "candidate", () => {
+      selectedMove = moves[0];
+      renderInfo();
+    });
+    b.setAttribute("aria-pressed", i === selected);
+    b.append(
+      node("strong", texts[0]),
+      node(
+        "span",
+        row.unit === "mate" ? (row.score > 0 ? "先詰" : "後詰") : format(row),
+        "candidateScore",
+      ),
+    );
+    b.ariaLabel = texts[0] + " 先手の評価値 " + format(row);
+    lines.append(b);
+    if (i === selected) {
+      continuation.append(button("再生", "preview", () => preview(1)));
+      texts.slice(1).forEach((text, k) => {
+        const cell = button("", "pvMove", () => preview(k + 2));
+        cell.append(
+          node("span", text.slice(0, 3)),
+          node("span", text.slice(3)),
+        );
+        if (text.length > 6)
+          cell.lastChild.style.transform =
+            "scaleX(" + 3 / (text.length - 3) + ")";
+        continuation.append(cell);
       });
-      b.dataset.rank = i;
-      b.append(node("span", "", "candidateScore"), ...cells);
-      return b;
-    }));
-  }
-  for (const b of lines.children) {
-    const row = rows[b.dataset.rank];
-    const score = row.unit === "mate" ? (row.score > 0 ? "先詰" : "後詰") : format(row);
-    b.firstChild.textContent = score;
-    b.firstChild.classList.toggle("long", score.length > 5);
-    const pv = [...b.children].slice(1).map(cell => cell.textContent).join(" ");
-    b.setAttribute("aria-label", pv + " 先手の評価値 " + format(row));
-  }
+    }
+  });
+  if (!lines.children.length)
+    lines.append(node("span", busy ? "解析中…" : "候補手なし", "noLines"));
 }
 function step(delta) {
   const next = variation.step + delta;
@@ -838,6 +1111,14 @@ function step(delta) {
 }
 
 function renderArchive() {
+  const stats = route.get("tab") === "stats";
+  $("historyTab").setAttribute("aria-pressed", !stats);
+  $("statsTab").setAttribute("aria-pressed", stats);
+  $("stats").hidden = !stats;
+  for (const el of [$("filters"), $("games"), document.querySelector(".pager")])
+    el.hidden = stats;
+  $("heading").textContent = "解析";
+  if (stats) return renderStats();
   const tab = route.get("tab") === "strategy",
     book = tab ? route.get("book") : null;
   $("all").setAttribute("aria-pressed", !tab);
@@ -846,7 +1127,7 @@ function renderArchive() {
   const filter = tab && !book;
   const pageSize = Math.max(
     2,
-    Math.min(9, Math.floor(($("archive").clientHeight - 168) / 65)),
+    Math.min(9, Math.floor(($("archive").clientHeight - 212) / 65)),
   );
   const items = filter
     ? [...new Set(currentGames.map((g) => g.book || "peta"))]
@@ -886,7 +1167,12 @@ function renderArchive() {
         node("strong", about(g)),
         node(
           "small",
-          label(g.side) + (book ? "" : "　" + strategyName(g.book)),
+          label(g.side) +
+            (g.startPly != null
+              ? "　途中局面から（" + g.startPly + "手目）"
+              : book
+                ? ""
+                : "　" + strategyName(g.book)),
         ),
       );
       b.append(
@@ -902,23 +1188,199 @@ function renderArchive() {
   if (!items.length)
     $("games").append(node("div", "対局履歴はありません", "empty"));
 }
-async function nextTask(i) {
-  if (!taskList.length) return change("emptyTasks");
+$("historyTab").onclick = () => navigate("archive");
+$("statsTab").onclick = () => navigate("archive", { tab: "stats" });
+function renderStats() {
+  const months = [3, 12].includes(+route.get("months"))
+    ? +route.get("months")
+    : 0;
+  const panel = $("stats"),
+    periods = node("nav", "", "periods");
+  for (const [m, name] of [
+    [0, "全期間"],
+    [3, "直近3か月"],
+    [12, "直近1年"],
+  ]) {
+    const b = button(name, "", () =>
+      navigate("archive", { tab: "stats", months: m }),
+    );
+    b.setAttribute("aria-pressed", months === m);
+    periods.append(b);
+  }
+  const { games, rating, change, rate, wins, losses, draws } = results(
+    currentGames,
+    months,
+  );
+  panel.replaceChildren(periods);
+  const hero = node("div", "", "rating");
+  const left = node("div"),
+    right = node("div");
+  left.append(
+    node("small", "塾内レート（暫定）"),
+    node("strong", games.length ? rating : "—"),
+    node(
+      "span",
+      games.length ? "期間中 " + (change > 0 ? "+" : "") + change : "",
+    ),
+  );
+  right.append(
+    node("small", "勝率"),
+    node("strong", rate),
+    node("span", wins + "勝 " + losses + "敗 " + draws + "分"),
+  );
+  hero.append(left, right);
+  const info = node("details");
+  info.append(
+    node("summary", "集計方法"),
+    node(
+      "p",
+      "初期1500のElo方式（K=32）。CPUは初段1500、級・段ごとに100差と仮定した塾内の目安です。過去の通常対局を引き継ぎ、期間末の値と期間中の増減を表示します。引き分けはレートでは0.5勝、勝率では除外。途中局面からの対局は集計対象外です。",
+    ),
+  );
+  panel.append(hero, info);
+  if (!games.length)
+    return panel.append(node("p", "この期間の通常対局はありません", "empty"));
+  function breakdown(title, items) {
+    const table = node("table");
+    table.append(node("caption", title));
+    for (const [i, [name, rows]] of [["区分"], ...items].entries()) {
+      const tr = node("tr");
+      const t = rows && tally(rows);
+      for (const text of i
+        ? [name, t.wins, t.losses, t.draws, t.rate]
+        : ["", "勝", "敗", "分", "勝率"])
+        tr.append(node(i ? "td" : "th", text));
+      table.append(tr);
+    }
+    panel.append(table);
+  }
+  const opponents = rivals.map(([name], i) => [
+    name,
+    games.filter((g) => g.rival === i),
+  ]);
+  if (games.some((g) => g.rival == null))
+    opponents.push(["旧CPU", games.filter((g) => g.rival == null)]);
+  breakdown("対戦相手別", opponents);
+  breakdown(
+    "手番別",
+    ["black", "white"].map((c) => [
+      label(c),
+      games.filter((g) => g.side === c),
+    ]),
+  );
+  breakdown(
+    "強さ別",
+    levels
+      .map((name, i) => [name, games.filter((g) => g.level === i)])
+      .filter(([, g]) => g.length),
+  );
+}
+const taskParams = () => ({
+  tab: route.get("tab") === "marks" ? "marks" : "errors",
+});
+$("errorsTab").onclick = () => navigate("tasks", { tab: "errors" });
+$("marksTab").onclick = () => navigate("tasks", { tab: "marks" });
+$("taskBack").onclick = () => navigate("tasks", taskParams(), true);
+async function showHomework(games, token) {
+  const marks = taskParams().tab === "marks";
+  $("marksTab").setAttribute("aria-pressed", marks);
+  $("errorsTab").setAttribute("aria-pressed", !marks);
+  change("homework");
+  const list = $("exercises");
+  list.replaceChildren(node("div", "読み込み中…", "empty"));
+  const seen = new Set(),
+    entries = [];
+  for (const g of games) {
+    const plies = marks ? g.marks : g.problems;
+    if (!plies?.length) continue;
+    const full = await loadGame(g.id);
+    if (generation !== token) return;
+    if (!full) continue;
+    const wanted = new Set(plies);
+    const p = new Position();
+    for (let ply = 0; ply <= full.moves.length; ply++) {
+      if (wanted.has(ply)) {
+        const key = p.getSFEN(1);
+        if ((marks || !seen.has(key)) && hasMove(p)) {
+          entries.push({ g, id: g.id, ply, color: p.color });
+          seen.add(key);
+        }
+      }
+      if (ply < full.moves.length) p.doMove(p.createMoveByUSI(full.moves[ply]));
+    }
+  }
+  taskList = entries;
+  const i = entries.findIndex(
+    (e) => e.id === route.get("id") && e.ply === +route.get("ply"),
+  );
+  if (i >= 0) return nextTask(i, true);
+  list.replaceChildren(
+    ...entries.map(({ g, ply, color }, i) => {
+      const b = button("", "history", () => nextTask(i));
+      const portrait = node("div", "", "miniPortrait");
+      dress(portrait, g.rival, g.level);
+      const description = node("span");
+      description.append(
+        node("strong", about(g)),
+        node(
+          "small",
+          new Date(g.finished).toLocaleDateString("ja-JP") +
+            "　" +
+            strategyName(g.book),
+        ),
+      );
+      b.append(
+        portrait,
+        description,
+        node("span", ply + "手目　" + label(color)),
+        node("span", "›"),
+      );
+      return b;
+    }),
+  );
+  if (!entries.length)
+    list.append(
+      node(
+        "div",
+        marks ? "保存した付箋局面はありません" : "出題できる悪手はありません",
+        "empty",
+      ),
+    );
+}
+async function nextTask(i, replace = false) {
+  analyst?.pause();
+  analyst = null;
   const token = ++generation;
   const data = taskList[i % taskList.length];
   const g = await loadGame(data.id);
   if (generation !== token) return;
+  history[replace || screen === "tasks" ? "replaceState" : "pushState"](
+    null,
+    "",
+    "#" +
+      new URLSearchParams({
+        page: "tasks",
+        ...taskParams(),
+        id: g.id,
+        ply: data.ply,
+      }),
+  );
   game = g;
   index = data.ply;
-  task = { i: i % taskList.length };
   record = buildRecord(g, index);
+  task = { i: i % taskList.length, side: record.position.color };
   solving = true;
   selection = null;
   options = [];
   change("tasks");
   drawBoard();
-  $("taskSide").textContent = label(g.side);
-  $("response").textContent = "";
+  $("taskSide").textContent = label(task.side);
+  $("taskTop").querySelector("h2").textContent = "次の一手";
+  $("response").textContent =
+    (taskParams().tab === "marks" ? "付箋局面" : "悪手局面") +
+    "　" +
+    index +
+    "手目";
   $("solution").textContent = "答えを見る";
   $("another").textContent = taskList.length === 1 ? "もう一度" : "次の問題";
 }
@@ -927,24 +1389,76 @@ function answer(move) {
   solving = false;
   selection = null;
   options = [];
-  const p = record.position;
-  const best = game.scores[index]?.pv?.[0];
-  const title = (usi) =>
-    usi
-      ? formatMove(p, p.createMoveByUSI(usi), { compatible: true })
-      : "未取得";
-  $("response").replaceChildren(
-    node("span", "実戦 " + title(game.moves[index])),
-    node("strong", "推奨 " + title(best)),
-  );
-  if (move) {
-    $("response").prepend(
-      node("span", best === move.usi ? "正解" : "あなた " + title(move.usi)),
-    );
-    record.append(move);
-  } else if (best) record.append(p.createMoveByUSI(best));
+  const base = record.position.clone();
+  const title = (usi) => {
+    const m = usi && base.createMoveByUSI(usi);
+    return m && base.isValidMove(m)
+      ? formatMove(base, m, { compatible: true })
+      : "—";
+  };
+  function reveal(provisional = false) {
+    const best = game.scores[index]?.pv?.[0];
+    const trial = move?.usi;
+    const result = $("response");
+    result.replaceChildren();
+    for (const [caption, usi] of [
+      ["あなた", trial],
+      ["実戦", game.moves[index]],
+      ["推奨", best],
+    ]) {
+      if (!usi && caption !== "推奨") continue;
+      const item = button("", "comparison", () => {
+        record = buildRecord(game, index);
+        if (title(usi) !== "—") record.append(base.createMoveByUSI(usi));
+        for (const el of result.children)
+          el.setAttribute("aria-pressed", el === item);
+        drawBoard();
+      });
+      item.disabled = title(usi) === "—";
+      item.setAttribute(
+        "aria-pressed",
+        caption === (trial ? "あなた" : "推奨"),
+      );
+      item.append(node("small", caption), node("strong", title(usi)));
+      result.append(item);
+    }
+    if (provisional) result.lastChild.firstChild.textContent = "推奨（暫定）";
+    if (trial && best === trial && !provisional)
+      result.firstChild.firstChild.textContent = "正解";
+    record = buildRecord(game, index);
+    const shown = trial || best;
+    if (shown && title(shown) !== "—")
+      record.append(base.createMoveByUSI(shown));
+    drawBoard();
+  }
+  $("taskTop").querySelector("h2").textContent = "解答";
   $("solution").textContent = "棋譜で確認";
-  drawBoard();
+  reveal();
+  if (!game.scores[index]?.pv?.length) {
+    $("response").textContent = "推奨手を解析中…";
+    analyst = new Analyst(
+      game,
+      (_, done) => {
+        if (
+          screen !== "tasks" ||
+          solving ||
+          game !== analyst?.g ||
+          (!done && !game.scores[index]?.pv?.length)
+        )
+          return;
+        if (!done) {
+          if (!$("response").children.length) reveal(true);
+          return;
+        }
+        analyst.pause();
+        reveal();
+        archive(game).catch(() => notice("解析結果を保存できませんでした"));
+      },
+      { ...analysisOptions, focusOnly: true },
+    );
+    game.budgets[index] = 0;
+    analyst.focus(index, true);
+  }
 }
 $("solution").onclick = () =>
   solving ? answer() : navigate("review", { id: game.id, ply: index });
@@ -965,7 +1479,8 @@ $("suspend").onclick = () => navigate("title");
 $("resign").onclick = () => {
   if (!ongoing()) return;
   if (exitWithoutRecord()) {
-    if (!confirm("棋譜を保存せずに終了しますか？ この対局は再開できません。")) return;
+    if (!confirm("棋譜を保存せずに終了しますか？ この対局は再開できません。"))
+      return;
     try {
       discard(game.id);
     } catch {
@@ -984,73 +1499,66 @@ $("stepPrev").onclick = () => step(-1);
 $("stepNext").onclick = () => step(1);
 $("pins").onclick = () =>
   seek(game.marks.find((i) => i > index) ?? game.marks[0]);
-$("graph").onclick = (event) =>
-  seek(
-    Math.max(
-      0,
-      Math.min(
-        game.moves.length,
-        Math.round(
-          ((event.offsetX - 5) / ($("graph").clientWidth - 10)) *
-            game.moves.length,
-        ),
-      ),
-    ),
-  );
+$("savePoint").onclick = () => {
+  if (variation) return;
+  if (game.marks.includes(index))
+    game.marks = game.marks.filter((p) => p !== index);
+  else game.marks.push(index);
+  game.marks.sort((a, b) => a - b);
+  const b = $("moves").children[index],
+    marked = game.marks.includes(index);
+  b.classList.toggle("marked", marked);
+  b.ariaLabel = b.textContent + (marked ? " 要検討" : "");
+  save();
+  renderInfo();
+};
 $("black").onclick = () => orient("black");
 $("white").onclick = () => orient("white");
 levels.forEach((text, i) => $("level").add(new Option(text, String(i))));
 $("level").value = "3";
 for (const el of document.querySelectorAll("[data-go]"))
-  el.onclick = () => navigate(el.dataset.go, el.dataset.go === "settings" ? { from: screen } : {});
-$("settingsBack").onclick = () => navigate(route.get("from") === "title" ? "title" : "setup");
+  el.onclick = () =>
+    navigate(
+      el.dataset.go,
+      el.dataset.go === "settings" ? { from: screen } : {},
+    );
+$("settingsBack").onclick = () =>
+  navigate(route.get("from") === "title" ? "title" : "setup");
 
-const sets = { hinoki: "ヒノキ", kaya: "榧（かや）", lacquer: "漆塗り", marble: "大理石" };
-function applySet(id) {
-  $("table").dataset.skin = id;
-  for (const el of $("skins").children)
-    el.setAttribute("aria-pressed", el.dataset.skin === id);
-}
-for (const [id, text] of Object.entries(sets)) {
-  const choice = button("", "", () => {
-    applySet(id);
-    try {
-      localStorage.setItem("jyuku:skin", id);
-    } catch {
-      notice("盤の設定を保存できませんでした");
-    }
-  });
-  choice.dataset.skin = id;
-  const sample = node("span", "", "sample");
-  sample.setAttribute("aria-hidden", "true");
-  for (const name of "歩王角") {
-    const square = node("span");
-    square.append(stone(name));
-    sample.append(square);
-  }
-  choice.append(sample, node("span", text));
-  $("skins").append(choice);
-}
-let savedSet;
-try { savedSet = localStorage.getItem("jyuku:skin"); } catch {}
-applySet(Object.hasOwn(sets, savedSet) ? savedSet : "hinoki");
+const sets = {
+  hinoki: "ヒノキ",
+  kaya: "榧（かや）",
+  lacquer: "漆塗り",
+  marble: "大理石",
+};
 // The app is a fixed game surface. Keep one-finger taps and internal scrolling,
 // but cancel native pinch gestures even in WebKit versions ignoring viewport limits.
-const cancelPinch = event => {
+const cancelPinch = (event) => {
   if (event.cancelable) event.preventDefault();
 };
 for (const type of ["gesturestart", "gesturechange", "gestureend"])
-  document.addEventListener(type, cancelPinch, { passive: false, capture: true });
+  document.addEventListener(type, cancelPinch, {
+    passive: false,
+    capture: true,
+  });
 for (const type of ["touchstart", "touchmove"])
-  document.addEventListener(type, event => {
-    if (event.touches.length > 1) cancelPinch(event);
-  }, { passive: false, capture: true });
-document.addEventListener("wheel", event => {
-  if (event.ctrlKey) cancelPinch(event);
-}, { passive: false, capture: true });
+  document.addEventListener(
+    type,
+    (event) => {
+      if (event.touches.length > 1) cancelPinch(event);
+    },
+    { passive: false, capture: true },
+  );
+document.addEventListener(
+  "wheel",
+  (event) => {
+    if (event.ctrlKey) cancelPinch(event);
+  },
+  { passive: false, capture: true },
+);
 window.addEventListener("hashchange", routePage);
 window.addEventListener("resize", () => {
-  if (screen === "review") {
+  if (screen === "review" && game) {
     plot();
     centerMove();
   }
@@ -1059,33 +1567,58 @@ window.addEventListener("resize", () => {
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     save();
-    if (screen === "live" && ongoing()) { epoch++; cpu.stop(); }
+    if (screen === "live" && ongoing()) {
+      epoch++;
+      cpu.stop();
+    }
     analyst?.pause();
     remaining?.pause();
   } else if (analyst && (screen !== "live" || ongoing())) {
     if (screen === "live") advance();
-    else { analyst.focus(index, true); render(); }
+    else if (screen === "tasks") analyst.focus(index, true);
+    else {
+      analyst.focus(index, true);
+      render();
+    }
   } else remaining?.focus(-1, false);
 });
 window.addEventListener("online", () => {
+  clearTimeout(wheelTimer);
+  $("outcome").close();
+  flipped = false;
+  dragId = null;
   bookMarker = null;
+  if (!game) return;
   if (screen === "live") renderLive();
   else if (screen === "review") renderInfo();
 });
 window.addEventListener("pagehide", () => {
   save();
-  if (screen === "live" && ongoing()) { epoch++; cpu.stop(); analyst?.pause(); }
+  if (screen === "live" && ongoing()) {
+    epoch++;
+    cpu.stop();
+    analyst?.pause();
+  }
 });
-window.addEventListener("pageshow", event => {
-  if (event.persisted && !document.hidden && screen === "live" && ongoing() && analyst?.paused) advance();
+window.addEventListener("pageshow", (event) => {
+  if (
+    event.persisted &&
+    !document.hidden &&
+    screen === "live" &&
+    ongoing() &&
+    analyst?.paused
+  )
+    advance();
 });
 $("exportGames").onclick = async () => {
   try {
     const data = await backup();
     if (!data.games.length) return notice("書き出せる棋譜がありません");
-    const url = URL.createObjectURL(new Blob([JSON.stringify(data)], {
-      type: "application/json",
-    }));
+    const url = URL.createObjectURL(
+      new Blob([JSON.stringify(data)], {
+        type: "application/json",
+      }),
+    );
     const link = node("a");
     link.href = url;
     link.download = "shogi-jyuku-" + Date.now() + ".json";
@@ -1099,39 +1632,72 @@ $("exportGames").onclick = async () => {
 };
 
 function validateGame(g) {
-  const move = (s) => typeof s === "string" &&
+  const move = (s) =>
+    typeof s === "string" &&
     /^(?:[1-9][a-i][1-9][a-i]\+?|[PLNSGBR]\*[1-9][a-i])$/.test(s);
   const ply = (n) => Number.isInteger(n) && n >= 0 && n <= g.moves.length;
-  const line = (l) => Number.isInteger(l.score) && Math.abs(l.score) <= 2147483647 &&
-    ["cp", "mate"].includes(l.unit) && Number.isInteger(l.depth) &&
-    l.depth >= 0 && l.depth < 2048 && Array.isArray(l.pv) && l.pv.every(move);
-  if (typeof g.id !== "string" || !/^[\w-]{1,128}$/.test(g.id) ||
-      !["勝ち", "負け", "引き分け"].includes(g.result) ||
-      !["black", "white"].includes(g.side) || !Number.isSafeInteger(g.finished) ||
-      !Number.isInteger(g.level) || !levels[g.level] ||
-      (g.rival != null && (!Number.isInteger(g.rival) || !rivals[g.rival])) ||
-      (g.book != null && typeof g.book !== "string") ||
-      typeof g.reason !== "string" || !Array.isArray(g.moves) || !g.moves.every(move) ||
-      !Array.isArray(g.marks) || !g.marks.every(ply) ||
-      (g.budgets != null && (!Array.isArray(g.budgets) ||
-        !g.budgets.every(n => Number.isInteger(n) && n >= 0 && n <= 255))))
+  const line = (l) =>
+    Number.isInteger(l.score) &&
+    Math.abs(l.score) <= 2147483647 &&
+    ["cp", "mate"].includes(l.unit) &&
+    Number.isInteger(l.depth) &&
+    l.depth >= 0 &&
+    l.depth < 2048 &&
+    Array.isArray(l.pv) &&
+    l.pv.every(move);
+  if (
+    typeof g.id !== "string" ||
+    !/^[\w-]{1,128}$/.test(g.id) ||
+    !["勝ち", "負け", "引き分け"].includes(g.result) ||
+    !["black", "white"].includes(g.side) ||
+    !Number.isSafeInteger(g.finished) ||
+    !Number.isInteger(g.level) ||
+    !levels[g.level] ||
+    (g.rival != null && (!Number.isInteger(g.rival) || !rivals[g.rival])) ||
+    (g.book != null && typeof g.book !== "string") ||
+    typeof g.reason !== "string" ||
+    !Array.isArray(g.moves) ||
+    !g.moves.every(move) ||
+    !Array.isArray(g.marks) ||
+    !g.marks.every(ply) ||
+    (g.budgets != null &&
+      (!Array.isArray(g.budgets) ||
+        !g.budgets.every((n) => Number.isInteger(n) && n >= 0 && n <= 255)))
+  )
     throw Error();
   for (const [p, s] of Object.entries(g.scores)) {
     if (!ply(+p) || String(+p) !== p) throw Error();
     if (s.unit === "end" && Math.abs(s.score) === 1) continue;
-    if (!line(s) || (s.preview && !line(s.preview)) ||
-        (s.lines && (!Array.isArray(s.lines) || s.lines.length > 3 || !s.lines.every(line))))
+    if (
+      !line(s) ||
+      (s.preview && !line(s.preview)) ||
+      (s.lines &&
+        (!Array.isArray(s.lines) || s.lines.length > 3 || !s.lines.every(line)))
+    )
       throw Error();
   }
+  if (g.startPly != null && !ply(g.startPly)) throw Error();
   if (g.inherited != null) {
-    if (typeof g.inherited !== "object" || Array.isArray(g.inherited)) throw Error();
+    if (typeof g.inherited !== "object" || Array.isArray(g.inherited))
+      throw Error();
     for (const [p, v] of Object.entries(g.inherited)) {
-      if (!ply(+p) || +p < 1 || String(+p) !== p || !v ||
-          !Number.isInteger(v.score) || Math.abs(v.score) > 2147483647 ||
-          !["cp", "mate"].includes(v.unit) || (v.unit === "mate" && !v.score) ||
-          !Number.isInteger(v.depth) || v.depth < 0 || v.depth >= 2048 ||
-          typeof v.book !== "boolean" || typeof v.stable !== "boolean" ||
-          (v.book && !validBookValue(v))) throw Error();
+      if (
+        !ply(+p) ||
+        +p < 1 ||
+        String(+p) !== p ||
+        !v ||
+        !Number.isInteger(v.score) ||
+        Math.abs(v.score) > 2147483647 ||
+        !["cp", "mate"].includes(v.unit) ||
+        (v.unit === "mate" && !v.score) ||
+        !Number.isInteger(v.depth) ||
+        v.depth < 0 ||
+        v.depth >= 2048 ||
+        typeof v.book !== "boolean" ||
+        typeof v.stable !== "boolean" ||
+        (v.book && !validBookValue(v))
+      )
+        throw Error();
     }
   }
   buildRecord(g);
@@ -1145,7 +1711,8 @@ $("gameFile").onchange = async (event) => {
   let data;
   try {
     data = JSON.parse(await file.text());
-    if (data.format !== "shogi-jyuku-1" || !Array.isArray(data.games)) throw Error();
+    if (data.format !== "shogi-jyuku-1" || !Array.isArray(data.games))
+      throw Error();
     data.games.forEach(validateGame);
   } catch {
     return notice("将棋塾の棋譜ファイルを確認してください");
@@ -1176,16 +1743,26 @@ if ("serviceWorker" in navigator) {
     .then(async () => {
       // ready can resolve before clients.claim(). Never reload during play.
       const isolate = () => {
-        if (screen !== "title" || globalThis.crossOriginIsolated ||
-            !navigator.serviceWorker.controller) return;
+        if (
+          screen !== "title" ||
+          globalThis.crossOriginIsolated ||
+          !navigator.serviceWorker.controller
+        )
+          return;
         try {
           if (sessionStorage.getItem("jyuku:isolation")) return;
           sessionStorage.setItem("jyuku:isolation", "1");
           location.reload();
-        } catch { /* Storage disabled: single-thread mode still works. */ }
+        } catch {
+          /* Storage disabled: single-thread mode still works. */
+        }
       };
       if (!navigator.serviceWorker.controller)
-        navigator.serviceWorker.addEventListener("controllerchange", () => setTimeout(isolate, 300), {once:true});
+        navigator.serviceWorker.addEventListener(
+          "controllerchange",
+          () => setTimeout(isolate, 300),
+          { once: true },
+        );
       else if (!globalThis.crossOriginIsolated) setTimeout(isolate, 300);
       $("offline").textContent =
         "本体とAIはオフライン利用可能。定跡は使用時に取得します。";

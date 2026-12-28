@@ -46,6 +46,7 @@ test("parallel PWA, interrupt and resume, per-move scores, variation and offline
   await page.waitForTimeout(800);
   const line=page.locator(".candidate").nth(1);
   await line.tap();
+  await page.tap("#continuation .preview");
   await page.waitForSelector("#branch");
   assert.equal(await page.locator("#scoreTitle").innerText(),"候補（先手基準）");
   await page.tap("#return");
@@ -89,7 +90,10 @@ test("vertical move list, current position status and three eight-ply variations
     location.hash = "page=review&id="+g.id;
   });
   await p.waitForSelector('#pending[data-state="done"]');
-  assert.deepEqual(await p.locator(".candidate").evaluateAll(rows => rows.map(r=>r.querySelectorAll(".pvMove").length)),[8,8,3]);
+  for(const [i,n] of [[0,7],[1,7],[2,2]]){
+    await p.locator(".candidate").nth(i).tap();
+    assert.equal(await p.locator("#continuation .pvMove").count(),n);
+  }
   assert.ok(await p.locator("#files").isVisible() && await p.locator("#ranks").isVisible());
   assert.ok(await p.evaluate(() => {
     const moves = document.querySelector("#moves");
@@ -98,6 +102,7 @@ test("vertical move list, current position status and three eight-ply variations
       document.querySelector("#lines").getBoundingClientRect().bottom <= innerHeight;
   }));
   await p.locator(".candidate").first().tap();
+  await p.tap("#continuation .preview");
   for(let i=1;i<8;i++) await p.tap("#stepNext");
   assert.match(await p.locator("#stepText").innerText(),/8手目/);
   await p.tap("#return");
