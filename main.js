@@ -5726,6 +5726,7 @@ function change(view) {
   for (const [id, name] of Object.entries({
     stage: "live",
     reviewTop: "review",
+    rail: "review",
     taskTop: "tasks",
     livePanel: "live",
     reviewPanel: "review",
@@ -5737,7 +5738,6 @@ var remaining;
 var bookMarker;
 function leave(nextPage) {
   bookMarker = null;
-  clearTimeout(scrollTimer);
   if (screen === "live" || screen === "review") save();
   if (nextPage === "review" || nextPage === "live" || nextPage === "tasks") {
     remaining?.pause();
@@ -6252,44 +6252,26 @@ function openReview(data, ply) {
   $("moves").replaceChildren(
     ...titles.map((name, i) => {
       const b = button(
-        (game.marks.includes(i) ? "\u2691 " : "") + (i ? i + " " : "") + name,
+        (i ? i + " " : "") + name,
         "move",
         () => seek(i)
       );
       b.dataset.ply = i;
+      if (game.marks.includes(i)) {
+        b.classList.add("marked");
+        b.setAttribute("aria-label", b.textContent + " \u8981\u691C\u8A0E");
+      }
       return b;
     })
   );
   analyst = new Analyst(game, update, analysisOptions);
   seek(ply);
 }
-var scrollTimer;
-$("moves").addEventListener(
-  "scroll",
-  () => {
-    clearTimeout(scrollTimer);
-    scrollTimer = setTimeout(() => {
-      if (screen !== "review" || !analyst) return;
-      const el = $("moves"), rect = el.getBoundingClientRect();
-      const center = rect.left + rect.width / 2;
-      let nearest = index, distance = Infinity;
-      for (const child of el.children) {
-        const r = child.getBoundingClientRect();
-        const delta = Math.abs(r.left + r.width / 2 - center);
-        if (delta < distance) {
-          distance = delta;
-          nearest = Number(child.dataset.ply);
-        }
-      }
-      if (nearest !== index) seek(nearest);
-    }, 140);
-  },
-  { passive: true }
-);
 function centerMove() {
-  const el = $("moves"), active = el.children[index];
+  const moves = $("moves");
+  const active = moves.children[index];
   if (!active) return;
-  el.scrollLeft += active.getBoundingClientRect().left + active.clientWidth / 2 - el.getBoundingClientRect().left - el.clientWidth / 2;
+  moves.scrollTop = active.offsetTop + (active.offsetHeight - moves.clientHeight) / 2;
 }
 function seek(ply) {
   if (screen !== "review" || ply < 0 || ply > game.moves.length) return;
@@ -6342,43 +6324,61 @@ function plot() {
 function renderInfo() {
   const direct = game.scores[index];
   const s = direct?.book && !validBookSet(direct) ? void 0 : direct, positionScore = positionValue(game, index), busy = analyst.jobs.some((j) => j?.ply === index);
-  $("pending").textContent = busy ? "\u89E3\u6790\u4E2D" : s?.stable || s?.unit === "end" ? "\u5B8C\u4E86" : positionScore ? "\u66AB\u5B9A" : "\u672A\u53D6\u5F97";
+  const pending2 = $("pending");
+  const done = !busy && !s?.preview && settled(s);
+  const status = busy ? "\u89E3\u6790\u4E2D" : done ? "\u5B8C\u4E86" : positionScore ? "\u66AB\u5B9A" : "\u672A\u53D6\u5F97";
+  pending2.dataset.state = busy ? "busy" : done ? "done" : "incomplete";
+  pending2.textContent = (variation ? "\u672C\u8B5C " : positionScore?.inherited ? "\u5F15\u7D99\u304E " : validBookSet(s) ? "\u5B9A\u8DE1 " : "") + status;
   const shown = variation?.row || positionScore;
   $("scoreTitle").textContent = variation ? "\u5019\u88DC\uFF08\u5148\u624B\u57FA\u6E96\uFF09" : "\u5148\u624B\u306E\u8A55\u4FA1\u5024";
   $("score").textContent = bookStar() + format(shown);
-  if (!variation && shown?.inherited) $("pending").textContent = busy ? "\u5F15\u7D99\u304E\uFF08\u89E3\u6790\u4E2D\uFF09" : "\u5F15\u7D99\u304E\uFF08\u66AB\u5B9A\uFF09";
-  else if (shown?.book || variation?.book) $("pending").textContent = busy ? "\u5B9A\u8DE1\uFF08\u89E3\u6790\u4E2D\uFF09" : "\u5B9A\u8DE1";
   $("candidateTitle").textContent = s?.book ? "\u5B9A\u8DE1\u306E\u5019\u88DC\u624B" : s?.preview ? "\u5019\u88DC\u624B\uFF08\u66F4\u65B0\u4E2D\uFF09" : "\u5019\u88DC\u624B";
   $("comment").textContent = grade(game, index);
   $("pins").hidden = !game.marks.length;
-  $("pins").textContent = game.marks.includes(index) ? "\u2691 \u8981\u691C\u8A0E" : "\u8981\u691C\u8A0E\u3078";
+  $("pins").textContent = game.marks.includes(index) ? "\u8981\u691C\u8A0E" : "\u8981\u691C\u8A0E\u3078";
   plot();
   $("branch").hidden = !variation;
   $("suggestions").hidden = !!variation;
   if (variation) return;
-  const rows = s?.lines || (s?.pv ? [s] : []);
-  const key2 = JSON.stringify([game.id, index, rows.map((r) => r.pv[0])]);
+  const rows = (s?.lines || (s?.pv ? [s] : [])).slice(0, 3);
+  const key2 = JSON.stringify([game.id, index, rows.map((r) => r.pv.slice(0, 8))]);
   const lines2 = $("lines");
   if (lines2.dataset.key !== key2) {
     lines2.dataset.key = key2;
     lines2.replaceChildren(...rows.flatMap((row, i) => {
-      const m = record.position.createMoveByUSI(row.pv[0]);
-      if (!m || !record.position.isValidMove(m)) return [];
+      const p = record.position.clone();
+      const moves = [], cells = [];
+      for (const usi of row.pv.slice(0, 8)) {
+        const move = p.createMoveByUSI(usi);
+        if (!move || !p.isValidMove(move)) break;
+        const text = formatMove(p, move, { compatible: true });
+        const cell = node("span", "", "pvMove");
+        const piece = text.slice(3);
+        cell.append(node("span", text.slice(0, 3)), node("span", piece));
+        if (piece.length > 3) cell.lastChild.style.transform = "scaleX(" + 3 / piece.length + ")";
+        cells.push(cell);
+        moves.push(usi);
+        p.doMove(move);
+      }
+      if (!moves.length) return [];
       const b = button("", "candidate", () => {
         const current = game.scores[index];
         const line = current.lines?.[i] || current;
-        variation = { moves: line.pv.slice(0, 8), step: 0, row: line, book: current.book };
+        variation = { moves, step: 0, row: line, book: current.book };
         step(1);
       });
       b.dataset.rank = i;
-      b.append(node("span", formatMove(record.position, m, { compatible: true })), node("span", "", "candidateScore"));
+      b.append(node("span", "", "candidateScore"), ...cells);
       return b;
     }));
   }
   for (const b of lines2.children) {
     const row = rows[b.dataset.rank];
-    b.lastChild.textContent = format(row);
-    b.setAttribute("aria-label", b.firstChild.textContent + " \u5148\u624B\u306E\u8A55\u4FA1\u5024 " + format(row));
+    const score = row.unit === "mate" ? row.score > 0 ? "\u5148\u8A70" : "\u5F8C\u8A70" : format(row);
+    b.firstChild.textContent = score;
+    b.firstChild.classList.toggle("long", score.length > 5);
+    const pv = [...b.children].slice(1).map((cell) => cell.textContent).join(" ");
+    b.setAttribute("aria-label", pv + " \u5148\u624B\u306E\u8A55\u4FA1\u5024 " + format(row));
   }
 }
 function step(delta) {
