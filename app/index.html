@@ -23,8 +23,9 @@
           <button data-go="setup" class="primary">対局</button
           ><button data-go="archive">解析</button
           ><button data-go="tasks">宿題</button>
+          <button data-go="settings">設定</button>
         </nav>
-        <small id="appVersion">v0.3</small>
+        <small id="appVersion">v0.4</small>
       </section>
       <section id="setup" class="panel" hidden>
         <header>
@@ -62,11 +63,13 @@
       </section>
       <section id="settings" class="panel" hidden>
         <header>
-          <button data-go="setup">‹ 戻る</button>
+          <button id="settingsBack">‹ 戻る</button>
           <h2>設定</h2>
           <span></span>
         </header>
         <div class="preferences">
+          <h3 id="skinLabel">駒と盤</h3>
+          <div id="skins" role="group" aria-labelledby="skinLabel"></div>
           <div id="offline" role="status"></div>
           <button id="download" disabled>
             新ペタショックを保存（約52 MB）
@@ -95,11 +98,16 @@
       <section id="table" hidden>
         <div id="stage">
           <div id="backdrop"></div>
-          <button id="suspend">中断</button><span id="ply"></span>
+          <div id="status"><span id="ply"></span><span id="last"></span></div>
           <div id="opponent">
-            <strong id="name"></strong><span id="opening"></span>
+            <strong id="name"></strong><span id="strength"></span>
+            <span id="opening"><span id="tendency"></span>
+              <svg id="trait" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path id="sword" d="M22 2l-1 6L10 17l2 2-2 2-3-3-4 4-2-2 4-4-3-3 2-2 3 3L17 3z"/>
+                <path id="shield" fill-rule="evenodd" d="M12 1L2 5Q2 18 12 23Q22 18 22 5ZM12 4L5 7Q5 16 12 20Z"/>
+              </svg>
+            </span>
           </div>
-          <span id="last"></span>
         </div>
         <header id="reviewTop">
           <button id="toHistory">‹ 履歴</button><span id="result"></span>
@@ -124,13 +132,19 @@
         </div>
         <div id="controls">
           <div id="livePanel">
-            <div class="row">
-              <strong id="turn"></strong><span id="liveEval"></span>
+            <div id="actions">
+              <button id="suspend">中断</button>
+              <button id="resign">終了</button>
             </div>
-            <div class="row">
-              <button class="primary" id="mark">要検討</button
-              ><button id="resign">投了</button>
+            <div id="bookmark">
+              <button id="mark" aria-label="要検討" title="要検討">
+                <svg width="22" height="26" viewBox="0 0 22 26" aria-hidden="true">
+                  <path d="M3 2H19V24L11 18L3 24Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+                </svg>
+              </button>
+              <strong id="turn"></strong>
             </div>
+            <span id="liveEval"></span>
           </div>
           <div id="reviewPanel">
             <div class="rail">

@@ -77,6 +77,7 @@ test("failure of final local snapshot does not prevent archive", async t => {
   const p = await settings(await browserFor(t));
   p.on("dialog", d => d.accept());
   await p.goto(base + "#page=setup");
+  await require("./position.cjs")(p, 21);
   await p.click("#start");
   await p.waitForSelector("#resign");
   await p.evaluate(() => {

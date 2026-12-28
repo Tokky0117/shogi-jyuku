@@ -13,7 +13,7 @@ import { strategies } from "./strategies";
 const strategyName = (id) =>
   strategies[id] || (id === "none" ? "定跡なし" : "おまかせ");
 import { Search, levels, opponent, choose } from "./search.js";
-import { restore, snapshot, archive, list, loadGame, backup, mergeGames } from "./storage.js";
+import { discard, restore, snapshot, archive, list, loadGame, backup, mergeGames } from "./storage.js";
 import { Analyst, LiveAnalyst, grade, value } from "./analysis.js";
 import { positionValue, reuseCandidateValue, validBookSet, validBookValue } from "./judgment.js";
 import { gestureMs } from "./motion.js";
@@ -147,6 +147,13 @@ function change(view) {
   for (const el of document.querySelectorAll("#app > section"))
     el.hidden = el.id !== (playing ? "table" : view);
   if (!playing) return;
+  if (view === "live") {
+    $("stage").append($("upper"));
+    $("livePanel").prepend($("lower"));
+  } else {
+    $("arena").prepend($("upper"));
+    $("arena").append($("lower"));
+  }
   for (const [id, name] of Object.entries({
     stage: "live",
     reviewTop: "review",
@@ -344,8 +351,15 @@ function resume(data) {
   dress($("backdrop"), game.rival, game.level);
   if (moving) actor = animate($("backdrop"), game.rival, game.level);
   $("stage").classList.toggle("moving", moving && !actor);
-  $("name").textContent = about(game);
-  $("opening").textContent = strategyName(game.book);
+  const tendency = rivals[game.rival]?.[1] || "";
+  $("table").dataset.rival = game.rival;
+  $("name").textContent = person(game);
+  $("strength").textContent = levels[game.level];
+  $("tendency").textContent = tendency.replace(/(急戦|持久戦)派$/, "").replace("バランス派", "・バランス");
+  $("opening").setAttribute("aria-label", tendency);
+  $("trait").style.display = /急戦|持久戦/.test(tendency) ? "" : "none";
+  $("sword").style.display = tendency.includes("急戦") ? "" : "none";
+  $("shield").style.display = tendency.includes("持久戦") ? "" : "none";
   if (moving && !actor) blink();
   analyst = new LiveAnalyst(game, update, analysisOptions);
   advance();
@@ -373,6 +387,16 @@ function clickSquare(square) {
     };
     $("promote").showModal();
   } else select(null);
+}
+// One visual component for squares, hand pieces and settings previews.
+function stone(name, flip = false) {
+  const face = node("span", "", "stone");
+  face.classList.toggle("flip", flip);
+  face.classList.toggle("prom", "と杏圭全馬龍".includes(name));
+  const b = node("b");
+  b.append(node("i", name));
+  face.append(b);
+  return face;
 }
 function drawBoard() {
   const p = record.position;
@@ -405,15 +429,7 @@ function drawBoard() {
           (piece ? " " + label(piece.color) + " " + name : ""),
       );
       el.dataset.square = sq.usi;
-      if (piece) {
-        const stone = node("span", "", "stone");
-        if (piece.color !== bottom) stone.classList.add("flip");
-        if ("と杏圭全馬龍".includes(name)) stone.classList.add("prom");
-        const b = node("b");
-        b.append(node("i", name));
-        stone.append(b);
-        el.append(stone);
-      }
+      if (piece) el.append(stone(name, piece.color !== bottom));
       return el;
     }),
   );
@@ -427,9 +443,12 @@ function drawBoard() {
     for (const t of [...handPieceTypes].reverse()) {
       const n = p.hand(c).count(t);
       if (!n) continue;
-      const el = button(glyph(t), selection === t ? "selected" : "", () =>
+      const el = button("", selection === t ? "selected" : "", () =>
         select(t === selection ? null : t),
       );
+      el.setAttribute("aria-label", glyph(t) + n + "枚");
+      if (screen === "live") el.append(stone(glyph(t), c !== bottom));
+      else el.textContent = glyph(t);
       if (n > 1) el.append(node("sup", n));
       el.disabled = c !== bottom || !human();
       area.append(el);
@@ -629,18 +648,22 @@ function bookStar() {
   if (known) bookMarker.hit = true;
   return bookMarker.hit ? "★ " : "";
 }
+const exitWithoutRecord = () => game.moves.length <= 20;
 function renderLive() {
+  $("resign").textContent = exitWithoutRecord() ? "終了" : "投了";
   $("turn").textContent =
     (human() ? "あなたの手番" : "相手の手番") +
-    (record.position.checked ? "　王手" : "");
+    (record.position.checked ? "\n王手" : "");
   $("ply").textContent = index + "手目";
   if (!$("stage").dataset.verdict)
     $("last").textContent = index ? record.current.displayText : "";
   const s = positionValue(game, index);
   if (s) actor?.score(value(s) * (game.side === "black" ? -1 : 1));
-  $("liveEval").textContent = (s?.book ? "先手の定跡値　" : "先手の評価値　") + bookStar() + format(s) + (s?.inherited ? "（引継ぎ）" : "");
+  const score = $("liveEval");
+  score.textContent = (s?.book ? "先手の定跡値 " : "先手の評価値 ") + bookStar() + format(s) + (s?.inherited ? "（引継ぎ）" : "");
+  score.classList.toggle("compact", score.textContent.length > 14);
   const flag = game.marks.includes(index);
-  $("mark").textContent = flag ? "要検討に記録済み" : "要検討";
+  $("mark").ariaLabel = flag ? "要検討に記録済み" : "要検討";
   $("mark").setAttribute("aria-pressed", flag);
 }
 function render() {
@@ -958,6 +981,17 @@ $("start").onclick = start;
 $("mark").onclick = mark;
 $("suspend").onclick = () => navigate("title");
 $("resign").onclick = () => {
+  if (!ongoing()) return;
+  if (exitWithoutRecord()) {
+    if (!confirm("棋譜を保存せずに終了しますか？ この対局は再開できません。")) return;
+    try {
+      discard(game.id);
+    } catch {
+      return notice("中断データを削除できませんでした");
+    }
+    game = null; // Prevent leave() from recreating the snapshot.
+    return navigate("title", {}, true);
+  }
   if (confirm("投了して棋譜を保存しますか？"))
     finish(reverseColor(game.side), "投了");
 };
@@ -986,7 +1020,38 @@ $("white").onclick = () => orient("white");
 levels.forEach((text, i) => $("level").add(new Option(text, String(i))));
 $("level").value = "3";
 for (const el of document.querySelectorAll("[data-go]"))
-  el.onclick = () => navigate(el.dataset.go);
+  el.onclick = () => navigate(el.dataset.go, el.dataset.go === "settings" ? { from: screen } : {});
+$("settingsBack").onclick = () => navigate(route.get("from") === "title" ? "title" : "setup");
+
+const sets = { hinoki: "ヒノキ", kaya: "榧（かや）", lacquer: "漆塗り", marble: "大理石" };
+function applySet(id) {
+  $("table").dataset.skin = id;
+  for (const el of $("skins").children)
+    el.setAttribute("aria-pressed", el.dataset.skin === id);
+}
+for (const [id, text] of Object.entries(sets)) {
+  const choice = button("", "", () => {
+    applySet(id);
+    try {
+      localStorage.setItem("jyuku:skin", id);
+    } catch {
+      notice("盤の設定を保存できませんでした");
+    }
+  });
+  choice.dataset.skin = id;
+  const sample = node("span", "", "sample");
+  sample.setAttribute("aria-hidden", "true");
+  for (const name of "歩王角") {
+    const square = node("span");
+    square.append(stone(name));
+    sample.append(square);
+  }
+  choice.append(sample, node("span", text));
+  $("skins").append(choice);
+}
+let savedSet;
+try { savedSet = localStorage.getItem("jyuku:skin"); } catch {}
+applySet(Object.hasOwn(sets, savedSet) ? savedSet : "hinoki");
 window.addEventListener("hashchange", routePage);
 window.addEventListener("resize", () => {
   if (screen === "review") {

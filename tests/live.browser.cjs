@@ -54,6 +54,7 @@ test("live only, offline resumption, archive before zoom and static replay", asy
   await p.tap("[data-go=setup]");
   await p.tap("#rivalNext");
   await p.selectOption("#level", "8");
+  await require("./position.cjs")(p, 21);
   await p.tap("#start");
   await p.waitForSelector("#backdrop .puppet");
   await p.tap("#mark");
@@ -61,7 +62,8 @@ test("live only, offline resumption, archive before zoom and static replay", asy
   disconnect();
   await p.reload();
   await p.waitForSelector("#backdrop .puppet");
-  assert.equal(await p.locator("#mark").innerText(), "要検討に記録済み");
+  assert.equal(await p.locator("#resign").innerText(), "投了");
+  assert.equal(await p.locator("#mark").getAttribute("aria-label"), "要検討に記録済み");
   await p.tap("#resign");
   await p.waitForSelector(".final-pose");
   assert.equal(
@@ -106,7 +108,7 @@ test("live only, offline resumption, archive before zoom and static replay", asy
   await p.waitForTimeout(300);
   assert.equal(await p.locator("#backdrop canvas,#stage.moving").count(), 0);
   await p.tap("#resign");
-  await p.waitForSelector("#reviewTop");
+  await p.waitForSelector("#title");
 });
 test("v2 migration clears stale homework and retains confirmed mistakes, marks and records", async (t) => {
   const p = await open(t);
@@ -168,4 +170,27 @@ test("v2 migration clears stale homework and retains confirmed mistakes, marks a
   await p.tap("#toHistory");
   await p.waitForSelector("#games .history");
   assert.equal(await p.locator("#games .history").count(), 2);
+});
+
+test("title settings, 20-ply suspension and exit without archive", async (t) => {
+  const p = await open(t);
+  await p.goto(base);
+  await p.tap("#title [data-go=settings]");
+  assert.equal(await p.locator("#skins button").count(), 4);
+  await p.tap('#skins [data-skin="marble"]');
+  await p.reload();
+  await p.tap("#settingsBack");
+  await require("./position.cjs")(p, 20);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await p.tap("#title [data-go=setup]");
+    await p.tap("#start");
+    await p.waitForSelector("#resign");
+    assert.equal(await p.locator("#table").getAttribute("data-skin"), "marble");
+    assert.equal(await p.locator("#ply").innerText(), "20手目");
+    assert.equal(await p.locator("#resign").innerText(), "終了");
+    await p.tap(attempt ? "#resign" : "#suspend");
+    await p.waitForSelector("#title");
+  }
+  assert.equal(await p.evaluate(() => localStorage.getItem("jyuku:playing")), null);
+  assert.equal(await p.evaluate(async () => (await import("./storage.js")).list().then(rows => rows.length)), 0);
 });

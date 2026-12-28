@@ -9,6 +9,8 @@ const core = [
   "opponents1.webp",
   "opponents2.webp",
   "room.webp",
+  "wood.webp",
+  "stone.webp",
   "icon-192.png",
   "icon-512.png",
   "manifest.webmanifest",
