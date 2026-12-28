@@ -1,4 +1,4 @@
-// node_modules/tsshogi/dist/esm/helpers/time.mjs
+// ../shogi-jyuku/node_modules/tsshogi/dist/esm/helpers/time.mjs
 function millisecondsToHHMMSS(ms) {
   return secondsToHHMMSS(Math.floor(ms / 1e3));
 }
@@ -17,7 +17,7 @@ function secondsToMSS(seconds) {
   return String(m).padStart(2, " ") + ":" + String(s).padStart(2, "0");
 }
 
-// node_modules/tsshogi/dist/esm/errors.mjs
+// ../shogi-jyuku/node_modules/tsshogi/dist/esm/errors.mjs
 var InvalidMoveError = class extends Error {
   data;
   constructor(data) {
@@ -35,7 +35,7 @@ var InvalidUSIError = class extends Error {
   }
 };
 
-// node_modules/tsshogi/dist/esm/color.mjs
+// ../shogi-jyuku/node_modules/tsshogi/dist/esm/color.mjs
 var Color;
 (function(Color2) {
   Color2["BLACK"] = "black";
@@ -54,7 +54,7 @@ function parseSFENColor(sfen) {
   return sfen === "b" ? Color.BLACK : Color.WHITE;
 }
 
-// node_modules/tsshogi/dist/esm/piece.mjs
+// ../shogi-jyuku/node_modules/tsshogi/dist/esm/piece.mjs
 var PieceType;
 (function(PieceType2) {
   PieceType2["PAWN"] = "pawn";
@@ -371,7 +371,7 @@ var Piece = class _Piece {
   }
 };
 
-// node_modules/tsshogi/dist/esm/direction.mjs
+// ../shogi-jyuku/node_modules/tsshogi/dist/esm/direction.mjs
 var Direction;
 (function(Direction2) {
   Direction2["UP"] = "up";
@@ -738,7 +738,7 @@ function directionToHDirection(direction) {
   }
 }
 
-// node_modules/tsshogi/dist/esm/square.mjs
+// ../shogi-jyuku/node_modules/tsshogi/dist/esm/square.mjs
 function usiFileToNumber(usi) {
   return usi >= "1" && usi <= "9" ? Number(usi) : null;
 }
@@ -899,7 +899,7 @@ for (let index2 = 0; index2 < 81; index2 += 1) {
   Square.all.push(Square.newByIndex(index2));
 }
 
-// node_modules/tsshogi/dist/esm/move.mjs
+// ../shogi-jyuku/node_modules/tsshogi/dist/esm/move.mjs
 var Move = class _Move {
   from;
   to;
@@ -1011,7 +1011,7 @@ function areSameMoves(a, b) {
   return areSameSpecialMoves(a, b);
 }
 
-// node_modules/tsshogi/dist/esm/board.mjs
+// ../shogi-jyuku/node_modules/tsshogi/dist/esm/board.mjs
 function sfenCharToNumber(sfen) {
   switch (sfen) {
     case "1":
@@ -1275,7 +1275,7 @@ var Board = class _Board {
   }
 };
 
-// node_modules/tsshogi/dist/esm/hand.mjs
+// ../shogi-jyuku/node_modules/tsshogi/dist/esm/hand.mjs
 function buildSFEN(n, piece) {
   if (n === 0) {
     return "";
@@ -1457,7 +1457,7 @@ var Hand = class _Hand {
   }
 };
 
-// node_modules/tsshogi/dist/esm/position.mjs
+// ../shogi-jyuku/node_modules/tsshogi/dist/esm/position.mjs
 var InitialPositionType;
 (function(InitialPositionType2) {
   InitialPositionType2["STANDARD"] = "standard";
@@ -2102,7 +2102,7 @@ function judgeJishogiDeclaration(rule, position, color) {
   }
 }
 
-// node_modules/tsshogi/dist/esm/text.mjs
+// ../shogi-jyuku/node_modules/tsshogi/dist/esm/text.mjs
 var stringToPieceTypeMap = {
   \u738B: PieceType.KING,
   \u7389: PieceType.KING,
@@ -2308,7 +2308,7 @@ function formatMove(position, move, opt) {
   return ret;
 }
 
-// node_modules/tsshogi/dist/esm/record.mjs
+// ../shogi-jyuku/node_modules/tsshogi/dist/esm/record.mjs
 var usenHandTable = {
   [PieceType.PAWN]: 81 + 10,
   [PieceType.LANCE]: 81 + 11,
@@ -3495,7 +3495,7 @@ var Record = class _Record {
   }
 };
 
-// node_modules/tsshogi/dist/esm/kakinoki.mjs
+// ../shogi-jyuku/node_modules/tsshogi/dist/esm/kakinoki.mjs
 var KakinokiFormatType;
 (function(KakinokiFormatType2) {
   KakinokiFormatType2["KIF"] = "KIF";
@@ -3705,7 +3705,7 @@ var specialMoveToString = {
   [SpecialMoveType.TRY]: "\u30C8\u30E9\u30A4"
 };
 
-// node_modules/tsshogi/dist/esm/csa.mjs
+// ../shogi-jyuku/node_modules/tsshogi/dist/esm/csa.mjs
 var LineType2;
 (function(LineType3) {
   LineType3[LineType3["VERSION"] = 0] = "VERSION";
@@ -3839,7 +3839,7 @@ var sfenToPCommand = {
   [InitialPositionSFEN.HANDICAP_10PIECES]: ["PI82HI22KA41KI61KI31GI71GI21KE81KE11KY91KY", "-"]
 };
 
-// node_modules/tsshogi/dist/esm/jkf.mjs
+// ../shogi-jyuku/node_modules/tsshogi/dist/esm/jkf.mjs
 var JKFColor;
 (function(JKFColor2) {
   JKFColor2[JKFColor2["BLACK"] = 0] = "BLACK";
@@ -3881,7 +3881,7 @@ var JKFKind;
   JKFKind2["RY"] = "RY";
 })(JKFKind || (JKFKind = {}));
 
-// node_modules/tsshogi/dist/esm/detect.mjs
+// ../shogi-jyuku/node_modules/tsshogi/dist/esm/detect.mjs
 var RecordFormatType;
 (function(RecordFormatType2) {
   RecordFormatType2[RecordFormatType2["USI"] = 0] = "USI";
@@ -4478,6 +4478,9 @@ function choose(rows, best, level) {
 // app/storage.js
 var key = "jyuku:playing";
 var restore = () => normalize(JSON.parse(localStorage.getItem(key) || "null"));
+function discard(id) {
+  if (restore()?.id === id) localStorage.removeItem(key);
+}
 function snapshot(game2) {
   localStorage.setItem(key, JSON.stringify(game2));
 }
@@ -5713,6 +5716,13 @@ function change(view) {
   for (const el of document.querySelectorAll("#app > section"))
     el.hidden = el.id !== (playing ? "table" : view);
   if (!playing) return;
+  if (view === "live") {
+    $("stage").append($("upper"));
+    $("livePanel").prepend($("lower"));
+  } else {
+    $("arena").prepend($("upper"));
+    $("arena").append($("lower"));
+  }
   for (const [id, name] of Object.entries({
     stage: "live",
     reviewTop: "review",
@@ -5910,8 +5920,15 @@ function resume(data) {
   dress($("backdrop"), game.rival, game.level);
   if (moving) actor = animate($("backdrop"), game.rival, game.level);
   $("stage").classList.toggle("moving", moving && !actor);
-  $("name").textContent = about(game);
-  $("opening").textContent = strategyName(game.book);
+  const tendency = rivals[game.rival]?.[1] || "";
+  $("table").dataset.rival = game.rival;
+  $("name").textContent = person(game);
+  $("strength").textContent = levels[game.level];
+  $("tendency").textContent = tendency.replace(/(急戦|持久戦)派$/, "").replace("\u30D0\u30E9\u30F3\u30B9\u6D3E", "\u30FB\u30D0\u30E9\u30F3\u30B9");
+  $("opening").setAttribute("aria-label", tendency);
+  $("trait").style.display = /急戦|持久戦/.test(tendency) ? "" : "none";
+  $("sword").style.display = tendency.includes("\u6025\u6226") ? "" : "none";
+  $("shield").style.display = tendency.includes("\u6301\u4E45\u6226") ? "" : "none";
   if (moving && !actor) blink();
   analyst = new LiveAnalyst(game, update, analysisOptions);
   advance();
@@ -5939,6 +5956,15 @@ function clickSquare(square2) {
     };
     $("promote").showModal();
   } else select(null);
+}
+function stone(name, flip = false) {
+  const face2 = node("span", "", "stone");
+  face2.classList.toggle("flip", flip);
+  face2.classList.toggle("prom", "\u3068\u674F\u572D\u5168\u99AC\u9F8D".includes(name));
+  const b = node("b");
+  b.append(node("i", name));
+  face2.append(b);
+  return face2;
 }
 function drawBoard() {
   const p = record.position;
@@ -5969,15 +5995,7 @@ function drawBoard() {
         sq2.file + ranks2[sq2.rank - 1] + (piece ? " " + label(piece.color) + " " + name : "")
       );
       el.dataset.square = sq2.usi;
-      if (piece) {
-        const stone = node("span", "", "stone");
-        if (piece.color !== bottom) stone.classList.add("flip");
-        if ("\u3068\u674F\u572D\u5168\u99AC\u9F8D".includes(name)) stone.classList.add("prom");
-        const b = node("b");
-        b.append(node("i", name));
-        stone.append(b);
-        el.append(stone);
-      }
+      if (piece) el.append(stone(name, piece.color !== bottom));
       return el;
     })
   );
@@ -5992,10 +6010,13 @@ function drawBoard() {
       const n = p.hand(c).count(t);
       if (!n) continue;
       const el = button(
-        pieceTypeToStringForBoard(t),
+        "",
         selection === t ? "selected" : "",
         () => select(t === selection ? null : t)
       );
+      el.setAttribute("aria-label", pieceTypeToStringForBoard(t) + n + "\u679A");
+      if (screen === "live") el.append(stone(pieceTypeToStringForBoard(t), c !== bottom));
+      else el.textContent = pieceTypeToStringForBoard(t);
       if (n > 1) el.append(node("sup", n));
       el.disabled = c !== bottom || !human();
       area.append(el);
@@ -6195,16 +6216,20 @@ function bookStar() {
   if (known) bookMarker.hit = true;
   return bookMarker.hit ? "\u2605 " : "";
 }
+var exitWithoutRecord = () => game.moves.length <= 20;
 function renderLive() {
-  $("turn").textContent = (human() ? "\u3042\u306A\u305F\u306E\u624B\u756A" : "\u76F8\u624B\u306E\u624B\u756A") + (record.position.checked ? "\u3000\u738B\u624B" : "");
+  $("resign").textContent = exitWithoutRecord() ? "\u7D42\u4E86" : "\u6295\u4E86";
+  $("turn").textContent = (human() ? "\u3042\u306A\u305F\u306E\u624B\u756A" : "\u76F8\u624B\u306E\u624B\u756A") + (record.position.checked ? "\n\u738B\u624B" : "");
   $("ply").textContent = index + "\u624B\u76EE";
   if (!$("stage").dataset.verdict)
     $("last").textContent = index ? record.current.displayText : "";
   const s = positionValue(game, index);
   if (s) actor?.score(value(s) * (game.side === "black" ? -1 : 1));
-  $("liveEval").textContent = (s?.book ? "\u5148\u624B\u306E\u5B9A\u8DE1\u5024\u3000" : "\u5148\u624B\u306E\u8A55\u4FA1\u5024\u3000") + bookStar() + format(s) + (s?.inherited ? "\uFF08\u5F15\u7D99\u304E\uFF09" : "");
+  const score = $("liveEval");
+  score.textContent = (s?.book ? "\u5148\u624B\u306E\u5B9A\u8DE1\u5024 " : "\u5148\u624B\u306E\u8A55\u4FA1\u5024 ") + bookStar() + format(s) + (s?.inherited ? "\uFF08\u5F15\u7D99\u304E\uFF09" : "");
+  score.classList.toggle("compact", score.textContent.length > 14);
   const flag = game.marks.includes(index);
-  $("mark").textContent = flag ? "\u8981\u691C\u8A0E\u306B\u8A18\u9332\u6E08\u307F" : "\u8981\u691C\u8A0E";
+  $("mark").ariaLabel = flag ? "\u8981\u691C\u8A0E\u306B\u8A18\u9332\u6E08\u307F" : "\u8981\u691C\u8A0E";
   $("mark").setAttribute("aria-pressed", flag);
 }
 function render() {
@@ -6493,6 +6518,17 @@ $("start").onclick = start;
 $("mark").onclick = mark;
 $("suspend").onclick = () => navigate("title");
 $("resign").onclick = () => {
+  if (!ongoing()) return;
+  if (exitWithoutRecord()) {
+    if (!confirm("\u68CB\u8B5C\u3092\u4FDD\u5B58\u305B\u305A\u306B\u7D42\u4E86\u3057\u307E\u3059\u304B\uFF1F \u3053\u306E\u5BFE\u5C40\u306F\u518D\u958B\u3067\u304D\u307E\u305B\u3093\u3002")) return;
+    try {
+      discard(game.id);
+    } catch {
+      return notice("\u4E2D\u65AD\u30C7\u30FC\u30BF\u3092\u524A\u9664\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F");
+    }
+    game = null;
+    return navigate("title", {}, true);
+  }
   if (confirm("\u6295\u4E86\u3057\u3066\u68CB\u8B5C\u3092\u4FDD\u5B58\u3057\u307E\u3059\u304B\uFF1F"))
     finish(reverseColor(game.side), "\u6295\u4E86");
 };
@@ -6518,7 +6554,40 @@ $("white").onclick = () => orient("white");
 levels.forEach((text, i) => $("level").add(new Option(text, String(i))));
 $("level").value = "3";
 for (const el of document.querySelectorAll("[data-go]"))
-  el.onclick = () => navigate(el.dataset.go);
+  el.onclick = () => navigate(el.dataset.go, el.dataset.go === "settings" ? { from: screen } : {});
+$("settingsBack").onclick = () => navigate(route.get("from") === "title" ? "title" : "setup");
+var sets = { hinoki: "\u30D2\u30CE\u30AD", kaya: "\u69A7\uFF08\u304B\u3084\uFF09", lacquer: "\u6F06\u5857\u308A", marble: "\u5927\u7406\u77F3" };
+function applySet(id) {
+  $("table").dataset.skin = id;
+  for (const el of $("skins").children)
+    el.setAttribute("aria-pressed", el.dataset.skin === id);
+}
+for (const [id, text] of Object.entries(sets)) {
+  const choice = button("", "", () => {
+    applySet(id);
+    try {
+      localStorage.setItem("jyuku:skin", id);
+    } catch {
+      notice("\u76E4\u306E\u8A2D\u5B9A\u3092\u4FDD\u5B58\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F");
+    }
+  });
+  choice.dataset.skin = id;
+  const sample = node("span", "", "sample");
+  sample.setAttribute("aria-hidden", "true");
+  for (const name of "\u6B69\u738B\u89D2") {
+    const square2 = node("span");
+    square2.append(stone(name));
+    sample.append(square2);
+  }
+  choice.append(sample, node("span", text));
+  $("skins").append(choice);
+}
+var savedSet;
+try {
+  savedSet = localStorage.getItem("jyuku:skin");
+} catch {
+}
+applySet(Object.hasOwn(sets, savedSet) ? savedSet : "hinoki");
 window.addEventListener("hashchange", routePage);
 window.addEventListener("resize", () => {
   if (screen === "review") {

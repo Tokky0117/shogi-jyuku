@@ -1,4 +1,4 @@
-const version = "jyuku-v03-prototype-cleanup";
+const version = "jyuku-295a93707e78592a";
 const books = "jyuku-books-v3";
 const core = [
   "./",
@@ -9,6 +9,8 @@ const core = [
   "opponents1.webp",
   "opponents2.webp",
   "room.webp",
+  "wood.webp",
+  "stone.webp",
   "icon-192.png",
   "icon-512.png",
   "manifest.webmanifest",

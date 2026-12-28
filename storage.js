@@ -2,6 +2,9 @@ import { normalize, pack, unpack, summary } from "./codec.js";
 const key = "jyuku:playing";
 export const restore = () =>
   normalize(JSON.parse(localStorage.getItem(key) || "null"));
+export function discard(id) {
+  if (restore()?.id === id) localStorage.removeItem(key);
+}
 export function snapshot(game) {
   localStorage.setItem(key, JSON.stringify(game));
 }
