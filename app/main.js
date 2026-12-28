@@ -567,8 +567,6 @@ async function finish(winner, reason) {
     clearTimeout(flashTimer);
     $("table").inert = true;
     drawBoard();
-    $("ply").textContent = index + "手目";
-    $("turn").textContent = g.result;
     $("last").textContent = reason;
     delete $("stage").dataset.verdict;
     await actor.outcome(winner !== g.side);
@@ -651,12 +649,8 @@ function bookStar() {
 const exitWithoutRecord = () => game.moves.length <= 20;
 function renderLive() {
   $("resign").textContent = exitWithoutRecord() ? "終了" : "投了";
-  $("turn").textContent =
-    (human() ? "あなたの手番" : "相手の手番") +
-    (record.position.checked ? "\n王手" : "");
-  $("ply").textContent = index + "手目";
   if (!$("stage").dataset.verdict)
-    $("last").textContent = index ? record.current.displayText : "";
+    $("last").textContent = record.position.checked ? "王手" : "";
   const s = positionValue(game, index);
   if (s) actor?.score(value(s) * (game.side === "black" ? -1 : 1));
   const score = $("liveEval");

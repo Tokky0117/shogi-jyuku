@@ -186,7 +186,8 @@ test("title settings, 20-ply suspension and exit without archive", async (t) => 
     await p.tap("#start");
     await p.waitForSelector("#resign");
     assert.equal(await p.locator("#table").getAttribute("data-skin"), "marble");
-    assert.equal(await p.locator("#ply").innerText(), "20手目");
+    assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem("jyuku:playing")).moves.length), 20);
+    assert.equal(await p.locator("#ply, #turn, #last:visible").count(), 0);
     assert.equal(await p.locator("#resign").innerText(), "終了");
     await p.tap(attempt ? "#resign" : "#suspend");
     await p.waitForSelector("#title");

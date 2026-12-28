@@ -18,7 +18,7 @@ test("the entire target square stays tappable, including captures and drops", as
   const square = (usi) => page.locator('[data-square="' + usi + '"]');
   const waitPly = (n) =>
     page.waitForFunction(
-      (n) => document.querySelector("#ply").textContent === n + "手目",
+      (n) => JSON.parse(localStorage.getItem("jyuku:playing")).moves.length === n,
       n,
     );
   // Use the original board coordinates. Tapping a locator's center would
@@ -73,7 +73,7 @@ test("the entire target square stays tappable, including captures and drops", as
   );
 });
 
-test("all four materials keep seven types in two rows with board-sized pieces", async t => {
+test("all four materials keep seven types in three rows with board-sized pieces", async t => {
   const browser = await browserType.launch({ executablePath: process.env.BROWSER_PATH });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: {width:320,height:568} });
@@ -104,7 +104,7 @@ test("all four materials keep seven types in two rows with board-sized pieces", 
         document.querySelector("#opponent").getBoundingClientRect().y >= 0,
         getComputedStyle(document.querySelector("#lower"), "::before").opacity,
       ];
-    }), [[4,3],true,true,"0.8"]);
+    }), [[3,3,1],true,true,"0.8"]);
     await page.click("#suspend");
   }
 });
