@@ -111,3 +111,63 @@ test("all four materials keep seven types in three rows with board-sized pieces"
     await page.click("#suspend");
   }
 });
+
+test("fixed app blocks pinch gestures and aligns the lower controls", async t => {
+  const browser = await browserType.launch({ executablePath: process.env.BROWSER_PATH });
+  t.after(() => browser.close());
+  const page = await browser.newPage({
+    viewport: {width:390,height:763}, isMobile:true, hasTouch:true,
+  });
+  await page.goto(process.env.APP_URL || "http://127.0.0.1:8080/");
+  await require("./position.cjs")(page,20);
+  await page.tap("#title [data-go=setup]");
+  await page.tap("#start");
+  await page.waitForSelector("#board .stone");
+  for (const size of [{width:390,height:763},{width:320,height:568},{width:844,height:390}]) {
+    await page.setViewportSize(size);
+    const layout = await page.evaluate(() => {
+      const rect = id => document.getElementById(id).getBoundingClientRect();
+      const close = (a,b) => Math.abs(a-b) < 1;
+      const app = document.querySelector("#app");
+      window.scrollTo(100,100);
+      return [
+        getComputedStyle(app).position === "fixed",
+        getComputedStyle(document.body).position === "fixed",
+        window.scrollX === 0 && window.scrollY === 0,
+        close(rect("mark").height,rect("suspend").height),
+        close(rect("mark").height,rect("resign").height),
+        close(rect("lower").bottom,rect("liveEval").bottom),
+        rect("mark").bottom <= rect("liveEval").top,
+        rect("name").bottom <= rect("opponentDetail").top,
+        close(rect("strength").top,rect("opponentDetail").top + (rect("opponentDetail").height-rect("strength").height)/2),
+        rect("lower").bottom <= innerHeight,
+      ];
+    });
+    assert.deepEqual(layout, Array(10).fill(true), JSON.stringify(size));
+  }
+  await page.setViewportSize({width:390,height:763});
+  assert.deepEqual(await page.evaluate(() => {
+    const target = document.querySelector("#board .cell");
+    function event(type, count) {
+      const e = new Event(type, {bubbles:true,cancelable:true});
+      Object.defineProperty(e, "touches", {value: Array(count).fill({})});
+      target.dispatchEvent(e);
+      return e.defaultPrevented;
+    }
+    return [event("touchstart",1),event("touchmove",1),
+      event("touchstart",2),event("touchmove",2),event("gesturestart",2),
+      event("gesturechange",2),event("gestureend",2)];
+  }), [false,false,true,true,true,true,true]);
+  if ((process.env.BROWSER || "chromium") === "chromium") {
+    const cdp = await page.context().newCDPSession(page);
+    for (const reverse of [false,true]) {
+      const points = d => [{x:195-d,y:370,id:1},{x:195+d,y:370,id:2}];
+      await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:points(reverse?100:20)});
+      for (let i=1;i<=8;i++) {
+        await cdp.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:points(reverse?100-i*10:20+i*10)});
+      }
+      await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+      assert.equal(await page.evaluate(()=>visualViewport.scale),1);
+    }
+  }
+});

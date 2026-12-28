@@ -1034,6 +1034,20 @@ for (const [id, text] of Object.entries(sets)) {
 let savedSet;
 try { savedSet = localStorage.getItem("jyuku:skin"); } catch {}
 applySet(Object.hasOwn(sets, savedSet) ? savedSet : "hinoki");
+// The app is a fixed game surface. Keep one-finger taps and internal scrolling,
+// but cancel native pinch gestures even in WebKit versions ignoring viewport limits.
+const cancelPinch = event => {
+  if (event.cancelable) event.preventDefault();
+};
+for (const type of ["gesturestart", "gesturechange", "gestureend"])
+  document.addEventListener(type, cancelPinch, { passive: false, capture: true });
+for (const type of ["touchstart", "touchmove"])
+  document.addEventListener(type, event => {
+    if (event.touches.length > 1) cancelPinch(event);
+  }, { passive: false, capture: true });
+document.addEventListener("wheel", event => {
+  if (event.ctrlKey) cancelPinch(event);
+}, { passive: false, capture: true });
 window.addEventListener("hashchange", routePage);
 window.addEventListener("resize", () => {
   if (screen === "review") {
