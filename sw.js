@@ -1,4 +1,4 @@
-const version = "jyuku-52c36df2d06fbcce";
+const version = "jyuku-db0602c4acc47698";
 const books = "jyuku-books-v3";
 const core = [
   "./",

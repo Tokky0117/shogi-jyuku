@@ -35,7 +35,9 @@ export function summary(g) {
     result,
     reason,
     length: g.moves.length,
-    problems: mistakes(g),
+    problems: mistakes(g).filter(p => p >= (g.startPly ?? 0)),
+    marks: [...new Set(g.marks || [])].sort((a,b)=>a-b),
+    ...(g.startPly == null ? {} : {startPly:g.startPly}),
   };
 }
 // Each move takes two bytes. Preserve signed evaluations, mate type, depth,

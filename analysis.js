@@ -72,6 +72,7 @@ export class Analyst {
     this.jobs = [null, null];
     this.attempts = new Map();
     game.budgets ??= [];
+    this.focusOnly = options.focusOnly;
     this.count = options.count || (() => 3);
     this.book = options.book;
     this.paused = true;
@@ -123,7 +124,7 @@ export class Analyst {
       Math.max(this.attempts.get(p) || 0, g.budgets[p] || 0) < seconds(p);
     if (ply >= 0 && !this.jobs[0] && needed(ply))
       this.start(0, ply, seconds(ply));
-    if (this.jobs[1]) return;
+    if (this.focusOnly || this.jobs[1]) return;
     const pending = Array.from({ length: g.moves.length + 1 }, (_, p) => p)
       .filter(
         (p) =>
