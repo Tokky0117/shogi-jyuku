@@ -15,7 +15,7 @@ const strategyName = (id) =>
 import { Search, levels, opponent, choose } from "./search.js";
 import { discard, restore, snapshot, archive, list, loadGame, backup, mergeGames } from "./storage.js";
 import { Analyst, LiveAnalyst, grade, value } from "./analysis.js";
-import { positionValue, reuseCandidateValue, validBookSet, validBookValue } from "./judgment.js";
+import { settled, positionValue, reuseCandidateValue, validBookSet, validBookValue } from "./judgment.js";
 import { gestureMs } from "./motion.js";
 import { animate, reduceMotion } from "./actor.js";
 import { rivals, opening, dress } from "./rivals.js";
@@ -157,6 +157,7 @@ function change(view) {
   for (const [id, name] of Object.entries({
     stage: "live",
     reviewTop: "review",
+    rail: "review",
     taskTop: "tasks",
     livePanel: "live",
     reviewPanel: "review",
@@ -167,7 +168,6 @@ function change(view) {
 let remaining, bookMarker;
 function leave(nextPage) {
   bookMarker = null;
-  clearTimeout(scrollTimer);
   if (screen === "live" || screen === "review") save();
   if (nextPage === "review" || nextPage === "live" || nextPage === "tasks") {
     remaining?.pause();
@@ -684,51 +684,26 @@ function openReview(data, ply) {
   $("moves").replaceChildren(
     ...titles.map((name, i) => {
       const b = button(
-        (game.marks.includes(i) ? "⚑ " : "") + (i ? i + " " : "") + name,
+        (i ? i + " " : "") + name,
         "move",
         () => seek(i),
       );
       b.dataset.ply = i;
+      if (game.marks.includes(i)) {
+        b.classList.add("marked");
+        b.setAttribute("aria-label", b.textContent + " 要検討");
+      }
       return b;
     }),
   );
   analyst = new Analyst(game, update, analysisOptions);
   seek(ply);
 }
-let scrollTimer;
-$("moves").addEventListener(
-  "scroll",
-  () => {
-    clearTimeout(scrollTimer);
-    scrollTimer = setTimeout(() => {
-      if (screen !== "review" || !analyst) return;
-      const el = $("moves"),
-        rect = el.getBoundingClientRect();
-      const center = rect.left + rect.width / 2;
-      let nearest = index,
-        distance = Infinity;
-      for (const child of el.children) {
-        const r = child.getBoundingClientRect();
-        const delta = Math.abs(r.left + r.width / 2 - center);
-        if (delta < distance) {
-          distance = delta;
-          nearest = Number(child.dataset.ply);
-        }
-      }
-      if (nearest !== index) seek(nearest);
-    }, 140);
-  },
-  { passive: true },
-);
 function centerMove() {
-  const el = $("moves"),
-    active = el.children[index];
+  const moves = $("moves");
+  const active = moves.children[index];
   if (!active) return;
-  el.scrollLeft +=
-    active.getBoundingClientRect().left +
-    active.clientWidth / 2 -
-    el.getBoundingClientRect().left -
-    el.clientWidth / 2;
+  moves.scrollTop = active.offsetTop + (active.offsetHeight - moves.clientHeight) / 2;
 }
 function seek(ply) {
   if (screen !== "review" || ply < 0 || ply > game.moves.length) return;
@@ -785,50 +760,63 @@ function renderInfo() {
   const s = direct?.book && !validBookSet(direct) ? undefined : direct,
     positionScore = positionValue(game, index),
     busy = analyst.jobs.some((j) => j?.ply === index);
-  $("pending").textContent = busy
-    ? "解析中"
-    : s?.stable || s?.unit === "end"
-      ? "完了"
-      : positionScore
-        ? "暫定"
-        : "未取得";
+  const pending = $("pending");
+  const done = !busy && !s?.preview && settled(s);
+  const status = busy ? "解析中" : done ? "完了" : positionScore ? "暫定" : "未取得";
+  pending.dataset.state = busy ? "busy" : done ? "done" : "incomplete";
+  pending.textContent = (variation ? "本譜 " : positionScore?.inherited ? "引継ぎ " : validBookSet(s) ? "定跡 " : "") + status;
   const shown = variation?.row || positionScore;
   $("scoreTitle").textContent = variation ? "候補（先手基準）" : "先手の評価値";
   $("score").textContent = bookStar() + format(shown);
-  if (!variation && shown?.inherited) $("pending").textContent = busy ? "引継ぎ（解析中）" : "引継ぎ（暫定）";
-  else if (shown?.book || variation?.book) $("pending").textContent = busy ? "定跡（解析中）" : "定跡";
   $("candidateTitle").textContent = s?.book ? "定跡の候補手" :
     s?.preview ? "候補手（更新中）" : "候補手";
   $("comment").textContent = grade(game, index);
   $("pins").hidden = !game.marks.length;
-  $("pins").textContent = game.marks.includes(index) ? "⚑ 要検討" : "要検討へ";
+  $("pins").textContent = game.marks.includes(index) ? "要検討" : "要検討へ";
   plot();
   $("branch").hidden = !variation;
   $("suggestions").hidden = !!variation;
   if (variation) return;
-  const rows = s?.lines || (s?.pv ? [s] : []);
-  const key = JSON.stringify([game.id, index, rows.map((r) => r.pv[0])]);
+  const rows = (s?.lines || (s?.pv ? [s] : [])).slice(0, 3);
+  const key = JSON.stringify([game.id, index, rows.map(r => r.pv.slice(0, 8))]);
   const lines = $("lines");
   if (lines.dataset.key !== key) {
     lines.dataset.key = key;
     lines.replaceChildren(...rows.flatMap((row, i) => {
-      const m = record.position.createMoveByUSI(row.pv[0]);
-      if (!m || !record.position.isValidMove(m)) return [];
+      // Decode independently so formatting a continuation never advances the board.
+      const p = record.position.clone();
+      const moves = [], cells = [];
+      for (const usi of row.pv.slice(0, 8)) {
+        const move = p.createMoveByUSI(usi);
+        if (!move || !p.isValidMove(move)) break;
+        const text = formatMove(p, move, { compatible: true });
+        const cell = node("span", "", "pvMove");
+        const piece = text.slice(3);
+        cell.append(node("span", text.slice(0, 3)), node("span", piece));
+        if (piece.length > 3) cell.lastChild.style.transform = "scaleX(" + 3 / piece.length + ")";
+        cells.push(cell);
+        moves.push(usi);
+        p.doMove(move);
+      }
+      if (!moves.length) return [];
       const b = button("", "candidate", () => {
         const current = game.scores[index];
         const line = current.lines?.[i] || current;
-        variation = { moves: line.pv.slice(0, 8), step: 0, row: line, book: current.book };
+        variation = { moves, step: 0, row: line, book: current.book };
         step(1);
       });
       b.dataset.rank = i;
-      b.append(node("span", formatMove(record.position, m, { compatible: true })), node("span", "", "candidateScore"));
+      b.append(node("span", "", "candidateScore"), ...cells);
       return b;
     }));
   }
   for (const b of lines.children) {
     const row = rows[b.dataset.rank];
-    b.lastChild.textContent = format(row);
-    b.setAttribute("aria-label", b.firstChild.textContent + " 先手の評価値 " + format(row));
+    const score = row.unit === "mate" ? (row.score > 0 ? "先詰" : "後詰") : format(row);
+    b.firstChild.textContent = score;
+    b.firstChild.classList.toggle("long", score.length > 5);
+    const pv = [...b.children].slice(1).map(cell => cell.textContent).join(" ");
+    b.setAttribute("aria-label", pv + " 先手の評価値 " + format(row));
   }
 }
 function step(delta) {

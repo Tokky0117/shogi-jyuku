@@ -48,6 +48,9 @@ test("the entire target square stays tappable, including captures and drops", as
   await page.waitForSelector("#board .cell");
   const board = await page.locator(".frame").boundingBox();
   const stage = await page.locator("#stage").boundingBox();
+  assert.equal(await page.locator("#files, #ranks").evaluateAll(els => els.every(el => el.clientWidth === 0)), true);
+  const grid = await page.locator("#board").boundingBox();
+  assert.ok(Math.abs(grid.x + grid.width / 2 - 195) < 1);
   assert.ok(Math.abs(stage.y + stage.height - board.y) < 1);
   await move(square("7g"), "7f");
   await waitPly(2);

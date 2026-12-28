@@ -41,6 +41,7 @@ test("parallel PWA, interrupt and resume, per-move scores, variation and offline
   console.log("workers",await page.evaluate(()=>window.log));
   assert.deepEqual(await page.evaluate(()=>window.log.filter(x=>x.init).map(x=>x.threads).sort()),[1,4]);
   await page.tap("#next");
+  await page.waitForSelector('#pending[data-state="busy"]');
   await page.waitForFunction(()=>location.hash.includes("ply=1")&&document.querySelectorAll(".candidateScore").length===3);
   await page.waitForTimeout(800);
   const line=page.locator(".candidate").nth(1);
@@ -62,4 +63,48 @@ test("parallel PWA, interrupt and resume, per-move scores, variation and offline
   await page.waitForSelector(".candidateScore");
   assert.equal(await page.evaluate(()=>crossOriginIsolated),true);
   assert.deepEqual(errors,[]);
+});
+
+test("vertical move list, current position status and three eight-ply variations", async t => {
+  const browser = await require("playwright").chromium.launch({executablePath:process.env.BROWSER_PATH});
+  t.after(() => browser.close());
+  const p = await browser.newPage({viewport:{width:320,height:568}, isMobile:true, hasTouch:true});
+  p.setDefaultTimeout(6000);
+  await p.goto(base);
+  await require("./position.cjs")(p,21);
+  await p.evaluate(async () => {
+    const {archive,restore} = await import("./storage.js");
+    const g = restore();
+    const lines = [
+      "7g7f 3c3d 8h2b+ 3a2b B*4e B*5d 4e3d 5d2g+",
+      "2g2f 8c8d 2f2e 8d8e 6i7h 4a3b 2e2d 2c2d",
+      "5g5f 3c3d 2h5h",
+    ].map((line,i) => ({score:50-i*18,depth:18,unit:"cp",pv:line.split(" ")}));
+    g.scores[0] = {...lines[0], stable:true, lines};
+    g.scores[21] = {unit:"cp",depth:9,score:13,pv:["1e1f"],stable:false};
+    g.budgets = [];
+    g.budgets[21] = 30;
+    g.analysisRevision = 3;
+    await archive({...g,finished:Date.now(),result:"負け",reason:"投了"});
+    location.hash = "page=review&id="+g.id;
+  });
+  await p.waitForSelector('#pending[data-state="done"]');
+  assert.deepEqual(await p.locator(".candidate").evaluateAll(rows => rows.map(r=>r.querySelectorAll(".pvMove").length)),[8,8,3]);
+  assert.ok(await p.locator("#files").isVisible() && await p.locator("#ranks").isVisible());
+  assert.ok(await p.evaluate(() => {
+    const moves = document.querySelector("#moves");
+    return moves.clientHeight < moves.scrollHeight &&
+      moves.getBoundingClientRect().left >= document.querySelector("#board").getBoundingClientRect().right &&
+      document.querySelector("#lines").getBoundingClientRect().bottom <= innerHeight;
+  }));
+  await p.locator(".candidate").first().tap();
+  for(let i=1;i<8;i++) await p.tap("#stepNext");
+  assert.match(await p.locator("#stepText").innerText(),/8手目/);
+  await p.tap("#return");
+  await p.locator("#moves").evaluate(el => el.scrollTop = el.scrollHeight);
+  await p.tap('[data-ply="21"]');
+  await p.waitForSelector('#pending[data-state="incomplete"]');
+  assert.match(await p.locator("#pending").innerText(),/暫定/);
+  await p.tap('[data-ply="0"]');
+  await p.waitForSelector('#pending[data-state="done"]');
 });

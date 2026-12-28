@@ -25,7 +25,7 @@
           ><button data-go="tasks">宿題</button>
           <button data-go="settings">設定</button>
         </nav>
-        <small id="appVersion">v0.5</small>
+        <small id="appVersion">v0.6</small>
       </section>
       <section id="setup" class="panel" hidden>
         <header>
@@ -130,6 +130,11 @@
           </div>
           <div id="lower" class="player"></div>
         </div>
+        <nav id="rail" aria-label="棋譜" hidden>
+          <div id="moves"></div>
+          <button id="prev" aria-label="前の手">‹</button>
+          <button id="next" aria-label="次の手">›</button>
+        </nav>
         <div id="controls">
           <div id="livePanel">
             <div id="actions">
@@ -144,11 +149,6 @@
             <span id="liveEval"></span>
           </div>
           <div id="reviewPanel">
-            <div class="rail">
-              <button id="prev" aria-label="前の手">‹</button>
-              <div id="moves"></div>
-              <button id="next" aria-label="次の手">›</button>
-            </div>
             <div class="row measure">
               <span><span id="scoreTitle">先手の評価値</span> <strong id="score"></strong></span
               ><button id="pins">要検討</button
