@@ -90,7 +90,7 @@ test("vertical move list, current position status and three eight-ply variations
     location.hash = "page=review&id="+g.id;
   });
   await p.waitForSelector('#pending[data-state="done"]');
-  for(const [i,n] of [[0,7],[1,7],[2,2]]){
+  for(const [i,n] of [[0,8],[1,8],[2,3]]){
     await p.locator(".candidate").nth(i).tap();
     assert.equal(await p.locator("#continuation .pvMove").count(),n);
   }
@@ -103,7 +103,8 @@ test("vertical move list, current position status and three eight-ply variations
   }));
   await p.locator(".candidate").first().tap();
   await p.tap("#continuation .preview");
-  for(let i=1;i<8;i++) await p.tap("#stepNext");
+  await p.locator("#continuation .pvMove").last().tap();
+  assert.equal(await p.locator("#continuation .pvMove").count(),8);
   assert.match(await p.locator("#stepText").innerText(),/8手目/);
   await p.tap("#return");
   await p.locator("#moves").evaluate(el => el.scrollTop = el.scrollHeight);

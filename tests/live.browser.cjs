@@ -52,8 +52,8 @@ test("live only, offline resumption, archive before zoom and static replay", asy
   await p.goto(origin);
   await p.evaluate(() => navigator.serviceWorker.ready.then(() => true));
   await p.tap("[data-go=setup]");
-  await p.tap("#rivalNext");
-  await p.selectOption("#level", "8");
+  await p.locator("#roster button").nth(1).tap();
+  await p.locator("#levelWheel button").last().evaluate(el => el.click());
   await require("./position.cjs")(p, 21);
   await p.tap("#start");
   await p.waitForSelector("#backdrop .puppet");
@@ -65,6 +65,7 @@ test("live only, offline resumption, archive before zoom and static replay", asy
   assert.equal(await p.locator("#resign").innerText(), "投了");
   assert.equal(await p.locator("#mark").getAttribute("aria-label"), "要検討に記録済み");
   await p.tap("#resign");
+  await p.tap("#confirmYes");
   await p.waitForSelector(".final-pose");
   assert.equal(
     await p.evaluate(() => localStorage.getItem("jyuku:playing")),
@@ -109,6 +110,7 @@ test("live only, offline resumption, archive before zoom and static replay", asy
   await p.waitForTimeout(300);
   assert.equal(await p.locator("#backdrop canvas,#stage.moving").count(), 0);
   await p.tap("#resign");
+  await p.tap("#confirmYes");
   await p.waitForSelector("#title");
 });
 test("v2 migration clears stale homework and retains confirmed mistakes, marks and records", async (t) => {
@@ -192,6 +194,7 @@ test("title settings, 20-ply suspension and exit without archive", async (t) => 
     assert.equal(await p.locator("#ply, #turn, #last:visible").count(), 0);
     assert.equal(await p.locator("#resign").innerText(), "終了");
     await p.tap(attempt ? "#resign" : "#suspend");
+    if (attempt) await p.tap("#confirmYes");
     await p.waitForSelector("#title");
   }
   assert.equal(await p.evaluate(() => localStorage.getItem("jyuku:playing")), null);

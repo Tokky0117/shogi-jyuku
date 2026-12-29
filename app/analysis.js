@@ -1,5 +1,13 @@
 import { Search, threadCount } from "./search.js";
-import { judge, expected, spread, validBookSet, validBookValue, settled, reuseCandidateValue } from "./judgment.js";
+import {
+  judge,
+  expected,
+  spread,
+  validBookSet,
+  validBookValue,
+  settled,
+  reuseCandidateValue,
+} from "./judgment.js";
 
 export const value = (r) =>
   r.unit === "cp" ? r.score : Math.sign(r.score) * 100000;
@@ -81,6 +89,7 @@ export class Analyst {
     const job = this.jobs[i];
     this.jobs[i] = null;
     clearTimeout(job?.bookTimer);
+    job?.bookController?.abort();
     this.runners[i].stop();
     job?.resolve();
   }
@@ -143,7 +152,9 @@ export class Analyst {
       runner = this.runners[slot],
       test = new Stability();
     const job = (this.jobs[slot] = { ply, seconds });
-    job.done = new Promise(resolve => { job.resolve = resolve; });
+    job.done = new Promise((resolve) => {
+      job.resolve = resolve;
+    });
     const deadline = performance.now() + seconds * 1000;
     const count = this.count(ply, g);
     const position =
@@ -171,21 +182,32 @@ export class Analyst {
         }));
       if (!lines.length) return;
       const old = g.scores[ply];
-      if (old?.unit === "end" || validBookSet(old) || (old?.stable && !stable)) return;
+      if (old?.unit === "end" || validBookSet(old) || (old?.stable && !stable))
+        return;
       if (g.inherited) delete g.inherited[ply];
       const first = lines[0];
       if (!stable && old && first.depth < old.depth) return;
-      if (lines.length !== count || new Set(lines.map(l => l.pv[0])).size !== count) {
+      if (
+        lines.length !== count ||
+        new Set(lines.map((l) => l.pv[0])).size !== count
+      ) {
         // Keep the previous complete set intact for judgment and PV playback.
         if (old?.lines?.length === count) {
-          if (first.depth >= (old.preview?.depth ?? old.depth)) old.preview = first;
+          if (first.depth >= (old.preview?.depth ?? old.depth))
+            old.preview = first;
         } else {
-          g.scores[ply] = { ...first, lines: [first], partial: true, stable: false };
+          g.scores[ply] = {
+            ...first,
+            lines: [first],
+            partial: true,
+            stable: false,
+          };
         }
         return;
       }
-      const next = g.scores[ply] = { ...first, lines, stable };
-      if (!stable && old?.preview?.depth > first.depth) next.preview = old.preview;
+      const next = (g.scores[ply] = { ...first, lines, stable });
+      if (!stable && old?.preview?.depth > first.depth)
+        next.preview = old.preview;
       if (test.scoreStable(rows[0])) next.scoreStable = true;
     }
     const search = () => {
@@ -195,8 +217,15 @@ export class Analyst {
       runner.run(
         position,
         {
-          count, analysis: true,
-          threads: slot === 0 ? threadCount(globalThis.navigator?.hardwareConcurrency || 1, this.replay) : 1,
+          count,
+          analysis: true,
+          threads:
+            slot === 0
+              ? threadCount(
+                  globalThis.navigator?.hardwareConcurrency || 1,
+                  this.replay,
+                )
+              : 1,
         },
         (rows) => finish(rows),
         (rows) => {
@@ -214,25 +243,45 @@ export class Analyst {
       // Bound the lookup by the same position deadline. On a valid hit, do
       // not start WASM at all. Ignore late results after timeout/cancellation.
       let decided = false;
+      job.bookController = new AbortController();
       const receive = (entries = []) => {
         if (decided || this.jobs[slot] !== job) return;
         decided = true;
         clearTimeout(job.bookTimer);
+        job.bookController.abort();
         entries = Array.isArray(entries) ? entries : [];
-        const lines = entries.slice(0, count).filter(r => r?.pv?.[0]).map(r => ({
-          unit: r.unit, depth: r.depth, score: r.score * (ply % 2 ? -1 : 1),
-          pv: r.pv.slice(0, 8),
-        }));
+        const lines = entries
+          .slice(0, count)
+          .filter((r) => r?.pv?.[0])
+          .map((r) => ({
+            unit: r.unit,
+            depth: r.depth,
+            score: r.score * (ply % 2 ? -1 : 1),
+            pv: r.pv.slice(0, 8),
+          }));
         const result = { ...lines[0], lines, book: true, stable: false };
-        if (lines.length && entries.slice(0, count).every(validBookValue) && validBookSet(result)) {
+        if (
+          lines.length &&
+          entries.slice(0, count).every(validBookValue) &&
+          validBookSet(result)
+        ) {
           g.scores[ply] = result;
           if (g.inherited) delete g.inherited[ply];
           finish();
         } else search();
       };
-      job.bookTimer = setTimeout(receive, Math.max(0, Math.min(1500, deadline - performance.now())));
-      try { Promise.resolve(this.book(ply, g)).then(receive, () => receive()); }
-      catch { receive(); }
+      job.bookTimer = setTimeout(
+        receive,
+        Math.max(0, Math.min(1500, deadline - performance.now())),
+      );
+      try {
+        Promise.resolve(this.book(ply, g, job.bookController.signal)).then(
+          receive,
+          () => receive(),
+        );
+      } catch {
+        receive();
+      }
     } else search();
     return job;
   }
@@ -257,8 +306,10 @@ export class LiveAnalyst extends Analyst {
     this.replay = false;
     this.paused = false;
     this.inherit(ply);
-    if (!settled(this.g.scores[ply]) &&
-        Math.max(this.g.budgets[ply] || 0, this.attempts.get(ply) || 0) < 5)
+    if (
+      !settled(this.g.scores[ply]) &&
+      Math.max(this.g.budgets[ply] || 0, this.attempts.get(ply) || 0) < 5
+    )
       this.start(0, ply, 5);
   }
   async cpuTurn(ply, deadline) {
@@ -274,7 +325,12 @@ export class LiveAnalyst extends Analyst {
     const wait = async (job, limit) => {
       if (!job) return;
       let timer;
-      await Promise.race([job.done, new Promise(resolve => { timer = setTimeout(resolve, limit); })]);
+      await Promise.race([
+        job.done,
+        new Promise((resolve) => {
+          timer = setTimeout(resolve, limit);
+        }),
+      ]);
       clearTimeout(timer);
       if (active() && this.jobs[0] === job) this.stop(0);
     };
@@ -282,7 +338,8 @@ export class LiveAnalyst extends Analyst {
       if (this.jobs[0] && this.jobs[0].ply !== before) this.stop(0);
       if (before >= 0 && ply % 2 === (this.g.side === "black" ? 1 : 0)) {
         const beforeDeadline = performance.now() + Math.min(5000, left() / 2);
-        const beforeLeft = () => Math.max(0, beforeDeadline - performance.now());
+        const beforeLeft = () =>
+          Math.max(0, beforeDeadline - performance.now());
         if (this.jobs[0]) await wait(this.jobs[0], beforeLeft());
         // If the player moved after the first search timed out, resume only
         // for the immediate previous position within the reserved budget.

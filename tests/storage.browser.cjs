@@ -84,26 +84,68 @@ test("failure of final local snapshot does not prevent archive", async t => {
     Storage.prototype.setItem = () => { throw new DOMException("full","QuotaExceededError"); };
   });
   await p.click("#resign");
+  await p.click("#confirmYes");
   await p.waitForFunction(() => !localStorage.getItem("jyuku:playing"));
   await p.goto(base + "#page=archive");
   await p.waitForSelector("#games .history");
 });
 
-test("pending result survives a failed archive and is retried on reload", async t => {
+test("failed archive retains outcome, blocks navigation, and retries from the dialog", async t => {
   const p = await settings(await browserFor(t));
   await p.goto(base + "#page=setup");
-  await p.waitForSelector("#start");
-  await p.evaluate(g => {
-    localStorage.setItem("jyuku:playing", JSON.stringify(g));
-    indexedDB.open = () => { throw new DOMException("failed", "UnknownError"); };
-  }, game);
+  await require("./position.cjs")(p, 21);
   await p.click("#start");
-  await p.getByText("前の棋譜を保存できないため開始できません").waitFor();
-  assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem("jyuku:playing")).id), game.id);
-  await p.reload();
-  await p.waitForFunction(() => !localStorage.getItem("jyuku:playing"));
+  await p.waitForSelector("#resign");
+  await p.evaluate(() => {
+    window.originalTransaction = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function(...args) {
+      if (args[1] === "readwrite") throw new DOMException("failed", "QuotaExceededError");
+      return window.originalTransaction.apply(this,args);
+    };
+  });
+  await p.click("#resign");
+  await p.click("#confirmYes");
+  await p.waitForSelector("#outcome[open]");
+  assert.match(await p.locator("#outcomeError").innerText(), /保存できません/);
+  assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem("jyuku:playing")).result), "負け");
+  await p.click("#toTitle");
+  await p.waitForSelector("#outcomeError:not([hidden])");
+  assert.equal(await p.locator("#outcome").isVisible(),true);
+  await p.evaluate(() => { IDBDatabase.prototype.transaction = window.originalTransaction; });
+  await p.click("#toTitle");
+  await p.waitForSelector("#title:not([hidden])");
+  assert.equal(await p.evaluate(() => localStorage.getItem("jyuku:playing")), null);
   await p.goto(base + "#page=archive");
   await p.waitForSelector("#games .history");
+});
+
+test("quota failure holds the live position until a successful retry", async t => {
+  const p = await settings(await browserFor(t));
+  await p.goto(base + "#page=setup");
+  await require("./position.cjs")(p, 20);
+  await p.click("#start");
+  await p.waitForSelector("#resign");
+  const initial = await p.evaluate(() => JSON.parse(localStorage.getItem("jyuku:playing")));
+  await p.evaluate(() => {
+    window.originalSetItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key,value) {
+      if (key === "jyuku:playing") throw new DOMException("full","QuotaExceededError");
+      return window.originalSetItem.call(this,key,value);
+    };
+  });
+  await p.click("#suspend");
+  await p.waitForSelector("#confirmDialog[open]");
+  assert.match(await p.locator("#confirmTitle").innerText(), /一時保存できません/);
+  assert.match(p.url(), /page=live/);
+  await p.click("#confirmYes");
+  await p.waitForSelector("#confirmError:not([hidden])");
+  assert.equal(await p.locator("#confirmDialog").isVisible(),true);
+  await p.evaluate(() => { Storage.prototype.setItem = window.originalSetItem; });
+  await p.click("#confirmYes");
+  await p.waitForSelector("#confirmDialog",{state:"hidden"});
+  assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem("jyuku:playing")).id), initial.id);
+  await p.click("#suspend");
+  await p.waitForSelector("#title:not([hidden])");
 });
 
 // Set OLD_DIST to a previous release to test a real Service Worker replacement.

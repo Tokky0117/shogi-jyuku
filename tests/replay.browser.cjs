@@ -46,7 +46,7 @@ async function open(t) {
   await p.waitForSelector("#moves [aria-current]");
   return p;
 }
-test("wheel holds for 200 ms, flip preserves perspective and dragging synchronizes the wheel", async (t) => {
+test("wheel updates the board immediately, flip preserves perspective and dragging synchronizes the wheel", async (t) => {
   const p = await open(t);
   for (const [width, height] of [
     [320, 568],
@@ -75,8 +75,7 @@ test("wheel holds for 200 ms, flip preserves perspective and dragging synchroniz
   assert.equal(await p.locator("#bottomName").innerText(), "△律");
   assert.equal(await p.locator("#files small").first().innerText(), "1");
   await p.evaluate(() => (document.querySelector("#moves").scrollTop = 0));
-  await p.waitForTimeout(90);
-  assert.match(p.url(), /ply=4/);
+  await p.waitForURL(/ply=0/, { timeout: 180 });
   await p.waitForURL(/ply=0/);
   const b = await p.locator("#graph").boundingBox();
   await p.mouse.move(b.x + 34, b.y + 22);
@@ -103,6 +102,7 @@ test("practice is saved separately, survives a rematch, and is excluded from sta
   assert.equal(g.side, "black");
   assert.equal(await p.locator("#resign").innerText(), "投了");
   await p.tap("#resign");
+  await p.tap("#confirmYes");
   await p.waitForSelector("#outcome");
   await p.tap("#rematch");
   await p.waitForSelector("#outcome", { state: "hidden" });
@@ -111,6 +111,7 @@ test("practice is saved separately, survives a rematch, and is excluded from sta
   assert.deepEqual(g.moves, replay.moves);
   assert.equal(replay.startPly, 4);
   await p.tap("#resign");
+  await p.tap("#confirmYes");
   await p.tap("#toTitle");
   await p.tap('[data-go="archive"]');
   await p.waitForSelector("#games .history");

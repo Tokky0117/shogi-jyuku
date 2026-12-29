@@ -44,6 +44,7 @@ test("the entire target square stays tappable, including captures and drops", as
   }
   await page.goto(process.env.APP_URL || "http://127.0.0.1:8080/");
   await page.tap('[data-go="setup"]');
+  await page.tap("#black");
   await page.tap("#start");
   await page.waitForSelector("#board .cell");
   const board = await page.locator(".frame").boundingBox();
@@ -158,8 +159,8 @@ test("fixed app blocks pinch gestures and aligns the lower controls", async t =>
         close(rect("mark").height,rect("resign").height),
         close(rect("lower").bottom,rect("liveEval").bottom),
         rect("mark").bottom <= rect("liveEval").top,
-        rect("name").bottom <= rect("opponentDetail").top,
-        close(rect("strength").top,rect("opponentDetail").top + (rect("opponentDetail").height-rect("strength").height)/2),
+        rect("name").bottom <= rect("opponent").bottom,
+        !document.getElementById("opponentDetail"),
         rect("lower").bottom <= innerHeight,
       ];
     });

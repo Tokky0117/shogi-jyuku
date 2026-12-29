@@ -25,39 +25,34 @@
           ><button data-go="tasks">宿題</button>
           <button data-go="settings">設定</button>
         </nav>
-        <small id="appVersion">v0.8</small>
+        <small id="appVersion">v0.9</small>
       </section>
       <section id="setup" class="panel" hidden>
         <header>
           <button data-go="title">‹ 戻る</button>
           <h2>対局設定</h2>
-          <button data-go="settings">設定</button>
+          <span></span>
         </header>
         <div id="config">
-          <div class="picker">
-            <button id="rivalPrev" aria-label="前の相手">‹</button>
-            <div id="profile"></div>
-            <button id="rivalNext" aria-label="次の相手">›</button>
+          <div class="strengthField">
+            <label for="level">強さ</label>
+            <select id="level" hidden aria-hidden="true"></select>
+            <div id="levelWheel" aria-label="強さ" role="group"></div>
           </div>
+          <div id="roster" aria-label="対戦相手"></div>
           <div class="identity">
             <h3 id="rivalName"></h3>
             <span id="style"></span>
+            <span id="rivalRate"></span>
           </div>
-          <div id="roster" aria-label="対戦相手"></div>
-          <div id="material"></div>
           <div class="field">
             <span>手番</span>
             <div class="switch">
-              <button id="black">先手</button><button id="white">後手</button>
+              <button id="black">先手</button
+              ><button id="random">おまかせ</button
+              ><button id="white">後手</button>
             </div>
           </div>
-          <div class="field">
-            <label for="level">強さ</label
-            ><select id="level"></select>
-          </div>
-          <label class="field" for="effects"
-            >対局中の演出<input type="checkbox" id="effects" checked
-          /></label>
         </div>
         <div id="resumeInfo" hidden></div>
         <button id="start" class="primary">対局開始</button>
@@ -69,6 +64,10 @@
           <span></span>
         </header>
         <div class="preferences">
+          <h3>対局</h3>
+          <label class="field" for="effects"
+            >キャラクター演出<input type="checkbox" id="effects" checked
+          /></label>
           <h3>対局データ</h3>
           <div id="offline" role="status"></div>
           <button id="download" disabled>
@@ -82,6 +81,7 @@
             accept=".json,application/json"
             hidden
           />
+          <button id="exportDiagnostics">診断ログを書き出す</button>
           <a href="credits.html">ライセンスと出典　›</a>
         </div>
       </section>
@@ -111,28 +111,6 @@
           <span id="last" role="status"></span>
           <div id="opponent">
             <strong id="name"></strong>
-            <div id="opponentDetail">
-              <span id="strength"></span>
-              <span id="opening"
-                ><span id="tendency"></span>
-                <svg
-                  id="trait"
-                  viewBox="0 0 24 24"
-                  fill="currentColor"
-                  aria-hidden="true"
-                >
-                  <path
-                    id="sword"
-                    d="M22 2l-1 6L10 17l2 2-2 2-3-3-4 4-2-2 4-4-3-3 2-2 3 3L17 3z"
-                  />
-                  <path
-                    id="shield"
-                    fill-rule="evenodd"
-                    d="M12 1L2 5Q2 18 12 23Q22 18 22 5ZM12 4L5 7Q5 16 12 20Z"
-                  />
-                </svg>
-              </span>
-            </div>
           </div>
         </div>
         <header id="reviewTop">
@@ -194,25 +172,30 @@
           </div>
           <div id="reviewPanel">
             <div class="row measure">
-              <span
-                ><span id="scoreTitle">先手の評価値</span>
-                <strong id="score"></strong></span
+              <span><span id="scoreTitle">先手の評価値</span> </span
               ><button id="pins">付箋へ</button
               ><span id="pending" role="status"></span>
+              <div id="branch" hidden>
+                <span id="stepText"></span>
+                <button id="return">本譜に戻る</button>
+              </div>
             </div>
             <div class="balanceRow">
               <b>▲先手</b>
-              <div id="balance"><span></span></div>
+              <div id="balance"><span></span><strong id="score"></strong></div>
               <b>△後手</b>
             </div>
             <div class="chartRow">
-              <canvas
-                id="graph"
-                role="slider"
-                tabindex="0"
-                aria-label="先手の評価値グラフ"
-                aria-valuemin="0"
-              ></canvas>
+              <div id="graphWrap">
+                <canvas
+                  id="graph"
+                  role="slider"
+                  tabindex="0"
+                  aria-label="先手の評価値グラフ"
+                  aria-valuemin="0"
+                ></canvas
+                ><span id="graphCursor"></span>
+              </div>
               <div id="chartActions">
                 <button id="savePoint">
                   <svg
@@ -237,16 +220,6 @@
                 <div id="lines"></div>
               </div>
               <div id="continuation"></div>
-            </div>
-            <div id="branch" hidden>
-              <div class="row">
-                <span id="stepText"></span
-                ><button id="return">本譜に戻る</button>
-              </div>
-              <div class="row">
-                <button id="stepPrev">前の手</button
-                ><button id="stepNext" class="primary">次の手</button>
-              </div>
             </div>
           </div>
           <div id="taskPanel">
@@ -275,9 +248,19 @@
     <dialog id="outcome" aria-labelledby="outcomeTitle">
       <h2 id="outcomeTitle"></h2>
       <p id="outcomeSummary"></p>
+      <p id="outcomeError" class="dialogError" hidden role="alert"></p>
       <button class="primary" id="analyze">解析に進む</button>
       <button id="rematch">もう一度対局</button>
       <button id="toTitle">タイトルに戻る</button>
+    </dialog>
+    <dialog id="confirmDialog" aria-labelledby="confirmTitle">
+      <h2 id="confirmTitle"></h2>
+      <p id="confirmMessage" hidden></p>
+      <p id="confirmError" class="dialogError" hidden role="alert"></p>
+      <div class="dialogActions">
+        <button id="confirmYes" class="primary">はい</button>
+        <button id="confirmNo">いいえ</button>
+      </div>
     </dialog>
     <dialog id="promote">
       <button id="promoted" class="primary">成る</button

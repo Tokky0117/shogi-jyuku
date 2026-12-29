@@ -98,3 +98,40 @@ test("book membership is independent of candidate availability and uses the norm
   assert.deepEqual(await lookup(p),[]);
   assert.equal(await hasBookPosition(new Position().sfen),false);
 });
+
+test("CPU deadline with no legal PV extends until candidate arrives, then stops", async t => {
+  const workers = [];
+  globalThis.Worker = class {
+    constructor(){ workers.push(this); }
+    postMessage(m){ this.sent = m; }
+    terminate(){ this.dead = true; }
+    emit(data){ this.onmessage({data}); }
+  };
+  const s = new Search();
+  t.after(() => {s.dispose(); delete globalThis.Worker;});
+  let result;
+  const done = new Promise(resolve => {
+    s.run("position startpos", {count:1,go:"nodes 100",hardLimit:150,acceptMove:m=>m==="7g7f"}, (rows,move)=>{result=move;resolve();}, null, ()=>{result="failure";resolve();}, 20);
+  });
+  const w=workers[0];
+  w.emit("readyok");
+  assert.equal(w.sent.at(-1),"go nodes 100");
+  w.emit("info depth 1 multipv 1 score cp 50 nodes 1 pv 9a9i");
+  await new Promise(resolve=>setTimeout(resolve,35));
+  assert.equal(w.dead,undefined);
+  w.emit("info depth 2 multipv 1 score cp 50 nodes 10 pv 7g7f");
+  await done;
+  assert.equal(result,"7g7f");
+  assert.equal(w.dead,true);
+});
+
+test("CPU hard deadline ends a search without valid candidates", async t => {
+  globalThis.Worker = class {postMessage(){} terminate(){this.dead=true;}};
+  const s = new Search();
+  t.after(()=>{s.dispose();delete globalThis.Worker;});
+  const outcome = await new Promise(resolve=>{
+    s.run("position startpos",{count:1,go:"infinite",hardLimit:45},()=>resolve("move"),null,()=>resolve("failed"),10);
+  });
+  assert.equal(outcome,"failed");
+  assert.equal(s.state,"off");
+});

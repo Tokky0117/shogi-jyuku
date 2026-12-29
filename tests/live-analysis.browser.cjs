@@ -71,7 +71,7 @@ test("early player move runs at most two searches and CPU waits for the evaluati
     if(e.event==="done"||e.event==="stop")active.delete(e.id);
     max=Math.max(max,active.size);
   }
-  const cpuGo=events.find(x=>x.event==="go"&&x.data.some(cmd=>cmd.startsWith("go btime")));
+  const cpuGo=events.find(x=>x.event==="go"&&x.data.some(cmd=>/^go (nodes|infinite)/.test(cmd)));
   const cpuDone=events.find(x=>x.id===cpuGo?.id&&(x.event==="done"||x.event==="stop"));
   assert(cpuGo&&cpuDone);
   assert(max<=2);
