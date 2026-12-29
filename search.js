@@ -1,3 +1,4 @@
+import { logEvent } from "./diagnostics.js";
 // A Search belongs to a single game and a single analysis lane.
 let parallelUnavailable = false;
 export function threadCount(cores, replay) {
@@ -10,11 +11,16 @@ export function canReuse(previous, position) {
   return position === previous.position + gap + previous.best;
 }
 export function parseInfo(line) {
-  const match = line.match(/depth (\d+).*?multipv (\d+) score (cp|mate) ([-+]?\d+|[-+]) .*?pv (.+)/);
+  const match = line.match(
+    /depth (\d+).*?multipv (\d+) score (cp|mate) ([-+]?\d+|[-+]) .*?pv (.+)/,
+  );
   if (!match) return;
   const [, depth, rank, unit, raw, moves] = match;
   return {
-    rank: +rank, bound: line.includes("bound"), depth: +depth, unit,
+    rank: +rank,
+    bound: line.includes("bound"),
+    depth: +depth,
+    unit,
     score: raw === "-" ? -1 : raw === "+" ? 1 : Number(raw),
     pv: moves.trim().split(/\s+/).slice(0, 16),
   };
@@ -23,6 +29,8 @@ export class Search {
   dispose() {
     clearTimeout(this.timer);
     clearTimeout(this.watch);
+    if (this.worker)
+      logEvent("worker-stop", { threads: this.threads, state: this.state });
     this.worker?.terminate();
     this.worker = this.active = this.previous = null;
     this.state = "off";
@@ -41,28 +49,55 @@ export class Search {
     this.watch = setTimeout(() => this.restart(), 600);
   }
   restart() {
+    logEvent("worker-restart", { threads: this.threads, state: this.state });
     const job = this.active;
     const multi = this.threads > 1;
     this.dispose();
     if (multi) parallelUnavailable = true;
     if (!job) return;
     if (multi && job.deadline > performance.now() + 100) {
-      this.run(job.position, job.options, job.done, job.progress, job.fail,
-        job.deadline - performance.now());
+      this.run(
+        job.position,
+        job.options,
+        job.done,
+        job.progress,
+        job.fail,
+        job.deadline - performance.now(),
+      );
     } else job.fail();
   }
   run(position, options, done, progress, fail, limit = 10000) {
     this.stop();
-    const threads = options.analysis && !parallelUnavailable &&
-      globalThis.crossOriginIsolated && typeof SharedArrayBuffer !== "undefined"
-      ? options.threads || 1 : 1;
-    if (this.worker && (threads !== this.threads || !options.analysis)) this.dispose();
-    const job = this.active = { position, options, done, progress, fail,
-      deadline: performance.now() + limit, rows: [], latest: [] };
+    const threads =
+      options.analysis &&
+      !parallelUnavailable &&
+      globalThis.crossOriginIsolated &&
+      typeof SharedArrayBuffer !== "undefined"
+        ? options.threads || 1
+        : 1;
+    if (this.worker && (threads !== this.threads || !options.analysis))
+      this.dispose();
+    const job = (this.active = {
+      position,
+      options,
+      done,
+      progress,
+      fail,
+      deadline: performance.now() + limit,
+      rows: [],
+      latest: [],
+    });
     this.timer = setTimeout(() => {
       if (this.active !== job) return;
-      if (!job.latest.length) return this.restart();
-      this.finish();
+      if (this.usable(job)) return this.finish();
+      if (!options.hardLimit) return this.restart();
+      job.overdue = true;
+      this.timer = setTimeout(
+        () => {
+          if (this.active === job) this.restart();
+        },
+        Math.max(0, options.hardLimit - limit),
+      );
     }, limit);
     if (this.worker) {
       if (this.state === "idle") this.prepare();
@@ -71,15 +106,23 @@ export class Search {
     this.threads = threads;
     this.state = "init";
     try {
-      const worker = this.worker = new Worker("./engine.js");
-      worker.onerror = () => { if (worker === this.worker) this.restart(); };
-      worker.onmessage = ({data}) => {
+      const worker = (this.worker = new Worker("./engine.js"));
+      logEvent("worker-start", { threads, analysis: !!options.analysis });
+      worker.onerror = () => {
+        if (worker === this.worker) this.restart();
+      };
+      worker.onmessage = ({ data }) => {
         if (worker === this.worker) this.receive(data);
       };
       if (threads > 1)
-        this.watch = setTimeout(() => this.restart(), Math.min(3500, limit * 0.65));
-      worker.postMessage({init: true, threads, book: options.book});
-    } catch { this.restart(); }
+        this.watch = setTimeout(
+          () => this.restart(),
+          Math.min(3500, limit * 0.65),
+        );
+      worker.postMessage({ init: true, threads, book: options.book });
+    } catch {
+      this.restart();
+    }
   }
   prepare() {
     const job = this.active;
@@ -96,13 +139,26 @@ export class Search {
     const go = options.analysis
       ? "movetime " + Math.max(1, Math.floor(deadline - performance.now() - 80))
       : options.go;
-    this.worker.postMessage(["setoption name MultiPV value " + options.count, position, "go " + go]);
+    this.worker.postMessage([
+      "setoption name MultiPV value " + options.count,
+      position,
+      "go " + go,
+    ]);
+  }
+  usable(job) {
+    return (
+      !!job.latest[0]?.pv[0] &&
+      (!job.options.acceptMove || job.options.acceptMove(job.latest[0].pv[0]))
+    );
   }
   finish(move) {
     const job = this.active;
     const rows = job.latest;
+    if (job.options.acceptMove && move && !job.options.acceptMove(move))
+      move = undefined;
+    const usable = this.usable(job);
     this.stop();
-    if (!move && !rows.length) return job.fail();
+    if (!move && !usable) return job.fail();
     job.done(rows, move || rows[0].pv[0]);
   }
   receive(data) {
@@ -125,13 +181,21 @@ export class Search {
     if (!job || this.state !== "searching") return;
     const row = parseInfo(data);
     if (!row || row.rank > job.options.count) return;
-    if (row.rank === 1) job.rows = [];
-    if (row.bound || row.rank !== job.rows.length + 1 ||
-        (row.rank > 1 && row.depth !== job.rows[0].depth)) return;
+    if (row.rank === 1) {
+      job.rows = [];
+      if (job.options.acceptMove && !job.options.acceptMove(row.pv[0])) return;
+    }
+    if (
+      row.bound ||
+      row.rank !== job.rows.length + 1 ||
+      (row.rank > 1 && row.depth !== job.rows[0].depth)
+    )
+      return;
     if (row.rank === 1) this.previous.best = row.pv[0];
     job.rows.push(row);
     job.latest = job.rows.slice();
     job.progress?.(job.latest);
+    if (this.active === job && job.overdue && this.usable(job)) this.finish();
   }
 }
 export const levels = [
@@ -149,9 +213,7 @@ export function opponent(level) {
   const nodes = [100, 250, 550, 1200, 3000, 8000, 24000, 90000, 0][level];
   return {
     count: level < 4 ? 4 : 1,
-    go:
-      "btime 180000 wtime 180000 byoyomi 1000" +
-      (nodes ? " nodes " + nodes : ""),
+    go: nodes ? "nodes " + nodes : "infinite",
   };
 }
 export function choose(rows, best, level) {

@@ -1,3 +1,33 @@
+// app/diagnostics.js
+var key = "jyuku:diagnostics";
+var events = [];
+try {
+  events = JSON.parse(localStorage.getItem(key) || "[]");
+  if (!Array.isArray(events)) events = [];
+} catch {
+}
+var timer;
+function logEvent(event, detail = {}) {
+  events.push({ at: (/* @__PURE__ */ new Date()).toISOString(), event, ...detail });
+  events = events.slice(-250);
+  if (!timer) timer = setTimeout(flushDiagnostics, 750);
+}
+function flushDiagnostics() {
+  clearTimeout(timer);
+  timer = null;
+  try {
+    localStorage.setItem(key, JSON.stringify(events));
+  } catch {
+  }
+}
+function diagnosticText() {
+  return JSON.stringify(
+    { app: "v0.9", userAgent: navigator.userAgent, events },
+    null,
+    2
+  );
+}
+
 // app/results.js
 var materials = [
   "hinoki",
@@ -2441,19 +2471,19 @@ var RecordMetadata = class {
    * 定義済みのメタデータを取得します。
    * @param key
    */
-  getStandardMetadata(key2) {
-    return this.standard.get(key2);
+  getStandardMetadata(key3) {
+    return this.standard.get(key3);
   }
   /**
    * 定義済みのメタデータを設定します。
    * @param key
    * @param value
    */
-  setStandardMetadata(key2, value2) {
+  setStandardMetadata(key3, value2) {
     if (value2) {
-      this.standard.set(key2, value2);
+      this.standard.set(key3, value2);
     } else {
-      this.standard.delete(key2);
+      this.standard.delete(key3);
     }
   }
   /**
@@ -2466,19 +2496,19 @@ var RecordMetadata = class {
    * カスタムメタデータを取得します。
    * @param key
    */
-  getCustomMetadata(key2) {
-    return this.custom.get(key2);
+  getCustomMetadata(key3) {
+    return this.custom.get(key3);
   }
   /**
    * カスタムメタデータを設定します。
    * @param key
    * @param value
    */
-  setCustomMetadata(key2, value2) {
+  setCustomMetadata(key3, value2) {
     if (value2) {
-      this.custom.set(key2, value2);
+      this.custom.set(key3, value2);
     } else {
-      this.custom.delete(key2);
+      this.custom.delete(key3);
     }
   }
 };
@@ -3340,16 +3370,16 @@ var Record = class _Record {
   }
   getSubtree() {
     const subtree = new _Record(this.position);
-    for (const key2 of Object.values(RecordMetadataKey)) {
-      const value2 = this.metadata.getStandardMetadata(key2);
+    for (const key3 of Object.values(RecordMetadataKey)) {
+      const value2 = this.metadata.getStandardMetadata(key3);
       if (value2) {
-        subtree.metadata.setStandardMetadata(key2, value2);
+        subtree.metadata.setStandardMetadata(key3, value2);
       }
     }
-    for (const key2 of this.metadata.customMetadataKeys) {
-      const value2 = this.metadata.getCustomMetadata(key2);
+    for (const key3 of this.metadata.customMetadataKeys) {
+      const value2 = this.metadata.getCustomMetadata(key3);
       if (value2) {
-        subtree.metadata.setCustomMetadata(key2, value2);
+        subtree.metadata.setCustomMetadata(key3, value2);
       }
     }
     let p = this.current;
@@ -4192,13 +4222,19 @@ var size = 23;
 function bookKey(sfen) {
   const [board, side2, hand] = sfen.split(" ");
   if (side2 === "b") return [board, side2, hand].join(" ");
-  const swap = (s) => s.replace(/[a-zA-Z]/g, (c) => c === c.toUpperCase() ? c.toLowerCase() : c.toUpperCase());
+  const swap = (s) => s.replace(
+    /[a-zA-Z]/g,
+    (c) => c === c.toUpperCase() ? c.toLowerCase() : c.toUpperCase()
+  );
   const rotated = board.match(/\+?[a-zA-Z]|[1-9/]/g).reverse().join("");
   const hands = hand === "-" ? "-" : swap(hand.match(/(?:\d+)?[a-z]/g)?.join("") || "") + swap(hand.match(/(?:\d+)?[A-Z]/g)?.join("") || "");
   return swap(rotated) + " b " + hands;
 }
 function rotateMove(usi) {
-  return usi.replace(/([1-9])([a-i])/g, (_, file, rank) => String(10 - Number(file)) + String.fromCharCode(202 - rank.charCodeAt(0)));
+  return usi.replace(
+    /([1-9])([a-i])/g,
+    (_, file, rank) => String(10 - Number(file)) + String.fromCharCode(202 - rank.charCodeAt(0))
+  );
 }
 function rowOffset(data, hash) {
   if (data.byteLength % size) throw Error("\u5B9A\u8DE1\u30C7\u30FC\u30BF\u306E\u4E0D\u6574\u5408");
@@ -4227,31 +4263,64 @@ function candidates(data, hash, position) {
   }
   return rows;
 }
-async function read(n) {
-  const response = await fetch(path(n));
+async function read(n, signal) {
+  const response = await fetch(path(n), { signal });
   if (!response.ok) throw Error("\u5B9A\u8DE1\u306E\u53D6\u5F97\u5931\u6557");
   const data = new DataView(await response.arrayBuffer());
-  if (!data.byteLength || data.byteLength % size) throw Error("\u5B9A\u8DE1\u30C7\u30FC\u30BF\u306E\u4E0D\u6574\u5408");
+  if (!data.byteLength || data.byteLength % size)
+    throw Error("\u5B9A\u8DE1\u30C7\u30FC\u30BF\u306E\u4E0D\u6574\u5408");
   if (recent.size >= 4) recent.delete(recent.keys().next().value);
   recent.set(n, data);
   return data;
 }
-async function positionData(sfen) {
-  const key2 = new DataView(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(bookKey(sfen))));
-  const n = key2.getUint8(0) >> 2;
-  if (!recent.has(n) && !pending.has(n))
-    pending.set(n, read(n).finally(() => pending.delete(n)));
-  const data = recent.get(n) || await pending.get(n);
-  return { data, hash: key2.getBigUint64(0) };
+async function positionData(sfen, signal) {
+  const key3 = new DataView(
+    await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(bookKey(sfen))
+    )
+  );
+  const n = key3.getUint8(0) >> 2;
+  if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+  if (recent.has(n)) return { data: recent.get(n), hash: key3.getBigUint64(0) };
+  let entry = pending.get(n);
+  if (!entry || entry.controller.signal.aborted) {
+    const controller = new AbortController();
+    entry = { controller, users: 0 };
+    const timeout = setTimeout(() => controller.abort(), 4e3);
+    const current = entry;
+    entry.promise = read(n, controller.signal).finally(() => {
+      clearTimeout(timeout);
+      if (pending.get(n) === current) pending.delete(n);
+    });
+    pending.set(n, entry);
+  }
+  entry.users++;
+  let abort;
+  try {
+    const data = await (signal ? Promise.race([
+      entry.promise,
+      new Promise((_, reject) => {
+        abort = () => reject(new DOMException("Aborted", "AbortError"));
+        signal.addEventListener("abort", abort, { once: true });
+        if (signal.aborted) abort();
+      })
+    ]) : entry.promise);
+    return { data, hash: key3.getBigUint64(0) };
+  } finally {
+    if (abort) signal.removeEventListener("abort", abort);
+    if (--entry.users === 0 && pending.get(n) === entry)
+      entry.controller.abort();
+  }
 }
-async function hasBookPosition(sfen) {
-  const { data, hash } = await positionData(sfen);
+async function hasBookPosition(sfen, signal) {
+  const { data, hash } = await positionData(sfen, signal);
   return rowOffset(data, hash) >= 0;
 }
-async function lookup(position, id = "peta") {
+async function lookup(position, id = "peta", signal) {
   if (id === "none") return [];
   const sfen = position.sfen.split(" ").slice(0, 3).join(" ");
-  const { data, hash } = await positionData(sfen);
+  const { data, hash } = await positionData(sfen, signal);
   if (position.sfen.split(" ").slice(0, 3).join(" ") !== sfen) return [];
   return candidates(data, hash, position);
 }
@@ -4361,7 +4430,9 @@ function canReuse(previous, position) {
   return position === previous.position + gap2 + previous.best;
 }
 function parseInfo(line) {
-  const match = line.match(/depth (\d+).*?multipv (\d+) score (cp|mate) ([-+]?\d+|[-+]) .*?pv (.+)/);
+  const match = line.match(
+    /depth (\d+).*?multipv (\d+) score (cp|mate) ([-+]?\d+|[-+]) .*?pv (.+)/
+  );
   if (!match) return;
   const [, depth, rank, unit, raw, moves] = match;
   return {
@@ -4377,6 +4448,8 @@ var Search = class {
   dispose() {
     clearTimeout(this.timer);
     clearTimeout(this.watch);
+    if (this.worker)
+      logEvent("worker-stop", { threads: this.threads, state: this.state });
     this.worker?.terminate();
     this.worker = this.active = this.previous = null;
     this.state = "off";
@@ -4394,6 +4467,7 @@ var Search = class {
     this.watch = setTimeout(() => this.restart(), 600);
   }
   restart() {
+    logEvent("worker-restart", { threads: this.threads, state: this.state });
     const job = this.active;
     const multi = this.threads > 1;
     this.dispose();
@@ -4413,7 +4487,8 @@ var Search = class {
   run(position, options2, done, progress, fail, limit = 1e4) {
     this.stop();
     const threads = options2.analysis && !parallelUnavailable && globalThis.crossOriginIsolated && typeof SharedArrayBuffer !== "undefined" ? options2.threads || 1 : 1;
-    if (this.worker && (threads !== this.threads || !options2.analysis)) this.dispose();
+    if (this.worker && (threads !== this.threads || !options2.analysis))
+      this.dispose();
     const job = this.active = {
       position,
       options: options2,
@@ -4426,8 +4501,15 @@ var Search = class {
     };
     this.timer = setTimeout(() => {
       if (this.active !== job) return;
-      if (!job.latest.length) return this.restart();
-      this.finish();
+      if (this.usable(job)) return this.finish();
+      if (!options2.hardLimit) return this.restart();
+      job.overdue = true;
+      this.timer = setTimeout(
+        () => {
+          if (this.active === job) this.restart();
+        },
+        Math.max(0, options2.hardLimit - limit)
+      );
     }, limit);
     if (this.worker) {
       if (this.state === "idle") this.prepare();
@@ -4437,6 +4519,7 @@ var Search = class {
     this.state = "init";
     try {
       const worker = this.worker = new Worker("./engine.js");
+      logEvent("worker-start", { threads, analysis: !!options2.analysis });
       worker.onerror = () => {
         if (worker === this.worker) this.restart();
       };
@@ -4444,7 +4527,10 @@ var Search = class {
         if (worker === this.worker) this.receive(data);
       };
       if (threads > 1)
-        this.watch = setTimeout(() => this.restart(), Math.min(3500, limit * 0.65));
+        this.watch = setTimeout(
+          () => this.restart(),
+          Math.min(3500, limit * 0.65)
+        );
       worker.postMessage({ init: true, threads, book: options2.book });
     } catch {
       this.restart();
@@ -4463,13 +4549,23 @@ var Search = class {
     this.state = "searching";
     this.previous = { position };
     const go = options2.analysis ? "movetime " + Math.max(1, Math.floor(deadline - performance.now() - 80)) : options2.go;
-    this.worker.postMessage(["setoption name MultiPV value " + options2.count, position, "go " + go]);
+    this.worker.postMessage([
+      "setoption name MultiPV value " + options2.count,
+      position,
+      "go " + go
+    ]);
+  }
+  usable(job) {
+    return !!job.latest[0]?.pv[0] && (!job.options.acceptMove || job.options.acceptMove(job.latest[0].pv[0]));
   }
   finish(move) {
     const job = this.active;
     const rows = job.latest;
+    if (job.options.acceptMove && move && !job.options.acceptMove(move))
+      move = void 0;
+    const usable = this.usable(job);
     this.stop();
-    if (!move && !rows.length) return job.fail();
+    if (!move && !usable) return job.fail();
     job.done(rows, move || rows[0].pv[0]);
   }
   receive(data) {
@@ -4492,12 +4588,17 @@ var Search = class {
     if (!job || this.state !== "searching") return;
     const row = parseInfo(data);
     if (!row || row.rank > job.options.count) return;
-    if (row.rank === 1) job.rows = [];
-    if (row.bound || row.rank !== job.rows.length + 1 || row.rank > 1 && row.depth !== job.rows[0].depth) return;
+    if (row.rank === 1) {
+      job.rows = [];
+      if (job.options.acceptMove && !job.options.acceptMove(row.pv[0])) return;
+    }
+    if (row.bound || row.rank !== job.rows.length + 1 || row.rank > 1 && row.depth !== job.rows[0].depth)
+      return;
     if (row.rank === 1) this.previous.best = row.pv[0];
     job.rows.push(row);
     job.latest = job.rows.slice();
     job.progress?.(job.latest);
+    if (this.active === job && job.overdue && this.usable(job)) this.finish();
   }
 };
 var levels = [
@@ -4515,7 +4616,7 @@ function opponent(level) {
   const nodes = [100, 250, 550, 1200, 3e3, 8e3, 24e3, 9e4, 0][level];
   return {
     count: level < 4 ? 4 : 1,
-    go: "btime 180000 wtime 180000 byoyomi 1000" + (nodes ? " nodes " + nodes : "")
+    go: nodes ? "nodes " + nodes : "infinite"
   };
 }
 function choose(rows, best, level) {
@@ -4529,13 +4630,13 @@ function choose(rows, best, level) {
 }
 
 // app/storage.js
-var key = "jyuku:playing";
-var restore = () => normalize(JSON.parse(localStorage.getItem(key) || "null"));
+var key2 = "jyuku:playing";
+var restore = () => normalize(JSON.parse(localStorage.getItem(key2) || "null"));
 function discard(id) {
-  if (restore()?.id === id) localStorage.removeItem(key);
+  if (restore()?.id === id) localStorage.removeItem(key2);
 }
 function snapshot(game2) {
-  localStorage.setItem(key, JSON.stringify(game2));
+  localStorage.setItem(key2, JSON.stringify(game2));
 }
 var connection;
 function open() {
@@ -4614,7 +4715,7 @@ async function archive(game2, pendingOnly = false) {
     };
   });
   try {
-    if (restore()?.id === data.id) localStorage.removeItem(key);
+    if (restore()?.id === data.id) localStorage.removeItem(key2);
   } catch {
   }
 }
@@ -4725,6 +4826,7 @@ var Analyst = class {
     const job = this.jobs[i];
     this.jobs[i] = null;
     clearTimeout(job?.bookTimer);
+    job?.bookController?.abort();
     this.runners[i].stop();
     job?.resolve();
   }
@@ -4798,20 +4900,28 @@ var Analyst = class {
       }));
       if (!lines2.length) return;
       const old = g.scores[ply];
-      if (old?.unit === "end" || validBookSet(old) || old?.stable && !stable) return;
+      if (old?.unit === "end" || validBookSet(old) || old?.stable && !stable)
+        return;
       if (g.inherited) delete g.inherited[ply];
       const first = lines2[0];
       if (!stable && old && first.depth < old.depth) return;
       if (lines2.length !== count || new Set(lines2.map((l) => l.pv[0])).size !== count) {
         if (old?.lines?.length === count) {
-          if (first.depth >= (old.preview?.depth ?? old.depth)) old.preview = first;
+          if (first.depth >= (old.preview?.depth ?? old.depth))
+            old.preview = first;
         } else {
-          g.scores[ply] = { ...first, lines: [first], partial: true, stable: false };
+          g.scores[ply] = {
+            ...first,
+            lines: [first],
+            partial: true,
+            stable: false
+          };
         }
         return;
       }
       const next = g.scores[ply] = { ...first, lines: lines2, stable };
-      if (!stable && old?.preview?.depth > first.depth) next.preview = old.preview;
+      if (!stable && old?.preview?.depth > first.depth)
+        next.preview = old.preview;
       if (test.scoreStable(rows[0])) next.scoreStable = true;
     }
     const search = () => {
@@ -4823,7 +4933,10 @@ var Analyst = class {
         {
           count,
           analysis: true,
-          threads: slot === 0 ? threadCount(globalThis.navigator?.hardwareConcurrency || 1, this.replay) : 1
+          threads: slot === 0 ? threadCount(
+            globalThis.navigator?.hardwareConcurrency || 1,
+            this.replay
+          ) : 1
         },
         (rows) => finish2(rows),
         (rows) => {
@@ -4839,10 +4952,12 @@ var Analyst = class {
     if (!count) queueMicrotask(() => finish2());
     else if (this.book) {
       let decided = false;
+      job.bookController = new AbortController();
       const receive = (entries = []) => {
         if (decided || this.jobs[slot] !== job) return;
         decided = true;
         clearTimeout(job.bookTimer);
+        job.bookController.abort();
         entries = Array.isArray(entries) ? entries : [];
         const lines2 = entries.slice(0, count).filter((r) => r?.pv?.[0]).map((r) => ({
           unit: r.unit,
@@ -4857,9 +4972,15 @@ var Analyst = class {
           finish2();
         } else search();
       };
-      job.bookTimer = setTimeout(receive, Math.max(0, Math.min(1500, deadline - performance.now())));
+      job.bookTimer = setTimeout(
+        receive,
+        Math.max(0, Math.min(1500, deadline - performance.now()))
+      );
       try {
-        Promise.resolve(this.book(ply, g)).then(receive, () => receive());
+        Promise.resolve(this.book(ply, g, job.bookController.signal)).then(
+          receive,
+          () => receive()
+        );
       } catch {
         receive();
       }
@@ -4898,11 +5019,14 @@ var LiveAnalyst = class extends Analyst {
     const left = () => Math.max(0, deadline - performance.now());
     const wait = async (job, limit) => {
       if (!job) return;
-      let timer;
-      await Promise.race([job.done, new Promise((resolve) => {
-        timer = setTimeout(resolve, limit);
-      })]);
-      clearTimeout(timer);
+      let timer2;
+      await Promise.race([
+        job.done,
+        new Promise((resolve) => {
+          timer2 = setTimeout(resolve, limit);
+        })
+      ]);
+      clearTimeout(timer2);
       if (active() && this.jobs[0] === job) this.stop(0);
     };
     try {
@@ -4998,11 +5122,11 @@ var Motion = class {
     if (!this.event) return rest;
     const gesture = pose(this.type, this.event, t, age / 1e3);
     const enter = fade(age / (this.event === "good" ? 280 : 500));
-    for (const key2 in rest) {
-      const leave2 = this.end ? 1 : fade((gestureMs - age) / (release[key2] || 740));
-      const start2 = this.previous?.[key2] ?? rest[key2];
-      const upper = start2 + (gesture[key2] - start2) * enter;
-      rest[key2] += (upper - rest[key2]) * leave2;
+    for (const key3 in rest) {
+      const leave2 = this.end ? 1 : fade((gestureMs - age) / (release[key3] || 740));
+      const start2 = this.previous?.[key3] ?? rest[key3];
+      const upper = start2 + (gesture[key3] - start2) * enter;
+      rest[key3] += (upper - rest[key3]) * leave2;
     }
     if (enter === 1) this.previous = null;
     return rest;
@@ -5570,7 +5694,7 @@ function animate(target, id, rank) {
   canvas.setAttribute("aria-hidden", "true");
   canvas.width = canvas.height = 468;
   let render2, frame, disposed = false, last = -Infinity, nextBlink = performance.now() + 2200;
-  let ending, finish2, timer, pose2, interval = 1e3 / 30, slow = 0;
+  let ending, finish2, timer2, pose2, interval = 1e3 / 30, slow = 0;
   function loop(now) {
     frame = requestAnimationFrame(loop);
     const elapsed = now - last;
@@ -5582,7 +5706,7 @@ function animate(target, id, rank) {
     const targetPose = motion.sample(now);
     const follow = 1 - Math.exp(-elapsed / (motion.event === "good" ? 70 : 125));
     if (!pose2) pose2 = targetPose;
-    for (const key2 in pose2) pose2[key2] += (targetPose[key2] - pose2[key2]) * follow;
+    for (const key3 in pose2) pose2[key3] += (targetPose[key3] - pose2[key3]) * follow;
     render2(canvas, pose2, blink2);
     if (ending) {
       const { x, y, w, at } = ending;
@@ -5607,7 +5731,7 @@ function animate(target, id, rank) {
   function destroy() {
     disposed = true;
     cancelAnimationFrame(frame);
-    clearTimeout(timer);
+    clearTimeout(timer2);
     document.removeEventListener("visibilitychange", visibility);
     canvas.remove();
     finish2?.();
@@ -5644,7 +5768,7 @@ function animate(target, id, rank) {
       document.body.append(canvas);
       return new Promise((resolve) => {
         finish2 = resolve;
-        timer = setTimeout(resolve, gestureMs);
+        timer2 = setTimeout(resolve, gestureMs);
       });
     }
   };
@@ -5675,7 +5799,7 @@ var game;
 var record;
 var screen;
 var index = 0;
-var side = "black";
+var side = "random";
 var rival = 0;
 var selection = null;
 var options = [];
@@ -5694,8 +5818,35 @@ var taskList = [];
 var solving = false;
 var route;
 var currentGames = [];
+var setupGames = [];
+var reviewRecord;
+var scoreRevision = 0;
+var graphKey;
+var cpuBookController;
+var bookTimer;
+var saveFailures = 0;
+var saveBlocked = false;
+var cpuStatus = "";
+var outcomeSaved = false;
+var outcomePending = false;
+var normalCpuMs = 9800;
+var hardCpuMs = 2e4;
+logEvent("startup", {
+  version: "0.9",
+  isolated: globalThis.crossOriginIsolated,
+  navigation: performance.getEntriesByType("navigation")[0]?.type
+});
+flushDiagnostics();
+window.addEventListener(
+  "error",
+  (e) => logEvent("error", { message: e.message })
+);
+window.addEventListener(
+  "unhandledrejection",
+  (e) => logEvent("rejection", { message: String(e.reason) })
+);
 var ongoing = () => game && !game.result;
-var human = () => game && (screen === "tasks" || record.position.color === game.side) && (screen === "live" && ongoing() || screen === "tasks" && solving);
+var human = () => game && (screen === "tasks" || record.position.color === game.side) && (screen === "live" && ongoing() && !saveBlocked && !cpuStatus || screen === "tasks" && solving);
 var person = (g) => rivals[g.rival]?.[0] || "CPU";
 var about = (g) => person(g) + " " + levels[g.level];
 function notice(text = "") {
@@ -5704,16 +5855,102 @@ function notice(text = "") {
   $("notice").hidden = !text;
   if (text) noticeTimer = setTimeout(() => notice(), 4e3);
 }
+function closeModal(id) {
+  if ($(id).open) $(id).close();
+}
+function showModal(id, cancel) {
+  const dialog = $(id);
+  dialog.oncancel = (e) => {
+    e.preventDefault();
+    if (cancel) cancel();
+  };
+  if (!dialog.open) dialog.showModal();
+}
+async function modalAction(id, errorId, action) {
+  const dialog = $(id), buttons = [...dialog.querySelectorAll("button")];
+  if (buttons.some((b) => b.disabled)) return;
+  const error = $(errorId);
+  buttons.forEach((b) => b.disabled = true);
+  error.hidden = true;
+  try {
+    await action();
+  } catch (e) {
+    error.textContent = e?.name === "QuotaExceededError" ? "\u4FDD\u5B58\u5BB9\u91CF\u304C\u4E0D\u8DB3\u3057\u3066\u3044\u307E\u3059\u3002\u7A7A\u304D\u5BB9\u91CF\u3092\u78BA\u8A8D\u3057\u3066\u518D\u8A66\u884C\u3057\u3066\u304F\u3060\u3055\u3044\u3002" : e?.message || "\u51E6\u7406\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002\u518D\u8A66\u884C\u3057\u3066\u304F\u3060\u3055\u3044\u3002";
+    error.hidden = false;
+  } finally {
+    buttons.forEach((b) => b.disabled = false);
+  }
+}
+function confirmation(title, action, { message = "", yes = "\u306F\u3044", no = "\u3044\u3044\u3048", cancel, required = false } = {}) {
+  $("confirmTitle").textContent = title;
+  $("confirmMessage").textContent = message;
+  $("confirmMessage").hidden = !message;
+  $("confirmError").hidden = true;
+  $("confirmYes").textContent = yes;
+  $("confirmNo").textContent = no;
+  $("confirmNo").hidden = required;
+  const reject = () => {
+    if ($("confirmNo").disabled || required) return;
+    closeModal("confirmDialog");
+    cancel?.();
+  };
+  $("confirmNo").onclick = reject;
+  $("confirmYes").onclick = () => modalAction("confirmDialog", "confirmError", async () => {
+    await action();
+    closeModal("confirmDialog");
+  });
+  showModal("confirmDialog", reject);
+}
+async function persistArchive(g) {
+  await archive(g);
+}
+function pauseForSave() {
+  saveBlocked = true;
+  epoch++;
+  cpuBookController?.abort();
+  cpu.stop();
+  analyst?.pause();
+  cpuStatus = "\u4E00\u6642\u505C\u6B62\u4E2D";
+  drawBoard();
+  renderLive();
+  confirmation(
+    "\u4E00\u6642\u4FDD\u5B58\u3067\u304D\u307E\u305B\u3093",
+    async () => {
+      snapshot(game);
+      saveFailures = 0;
+      saveBlocked = false;
+      cpuStatus = "";
+      closeModal("confirmDialog");
+      if (!document.hidden) advance();
+    },
+    {
+      message: "\u672A\u4FDD\u5B58\u306E\u68CB\u8B5C\u3092\u4FDD\u6301\u3057\u3066\u3044\u307E\u3059\u3002\u7A7A\u304D\u5BB9\u91CF\u3092\u78BA\u8A8D\u3057\u3001\u753B\u9762\u3092\u9589\u3058\u305A\u306B\u518D\u8A66\u884C\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
+      yes: "\u518D\u8A66\u884C",
+      required: true
+    }
+  );
+}
 function save() {
   clearTimeout(saveTimer);
   saveTimer = null;
-  if (!game || !["review", "live"].includes(screen)) return;
+  if (!game || !["review", "live"].includes(screen)) return true;
+  if (game.result && screen === "live") return true;
   if (game.result)
-    return archive(game).catch(() => notice("\u68CB\u8B5C\u3092\u4FDD\u5B58\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F"));
+    return persistArchive(game).catch(() => {
+      if (screen === "review") notice("\u68CB\u8B5C\u3092\u4FDD\u5B58\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F");
+    });
+  if (saveBlocked) return false;
   try {
     snapshot(game);
-  } catch {
-    notice("\u4E00\u6642\u4FDD\u5B58\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F");
+    saveFailures = 0;
+    return true;
+  } catch (e) {
+    logEvent("snapshot-error", { name: e.name });
+    if (++saveFailures >= 2 || e.name === "QuotaExceededError") {
+      pauseForSave();
+      return false;
+    }
+    return true;
   }
 }
 function delayedSave() {
@@ -5748,7 +5985,7 @@ function hasMove(p) {
 }
 var analysisOptions = {
   count: pvCount,
-  book: (ply, g) => lookup(buildRecord(g, ply).position)
+  book: (ply, g, signal) => lookup(buildRecord(g, ply).position, "peta", signal)
 };
 function pvCount(ply, source = game) {
   const p = buildRecord(source, ply).position;
@@ -5797,11 +6034,15 @@ var remaining;
 var bookMarker;
 function leave(nextPage) {
   clearTimeout(wheelTimer);
-  $("outcome").close();
+  clearTimeout(bookTimer);
+  bookMarker?.controller?.abort();
+  cpuBookController?.abort();
+  closeModal("outcome");
+  closeModal("confirmDialog");
   flipped = false;
   dragId = null;
   bookMarker = null;
-  if (screen === "live" || screen === "review") save();
+  if (screen === "review" || screen === "live" && ongoing()) save();
   if (nextPage === "review" || nextPage === "live" || nextPage === "tasks") {
     remaining?.pause();
     remaining = null;
@@ -5827,8 +6068,15 @@ function leave(nextPage) {
   $("table").inert = false;
   $("stage").className = "";
   delete $("stage").dataset.verdict;
-  $("promote").close();
+  closeModal("promote");
   notice();
+  reviewRecord = null;
+  graphKey = null;
+  saveFailures = 0;
+  saveBlocked = false;
+  cpuStatus = "";
+  outcomeSaved = false;
+  outcomePending = false;
   game = record = variation = selection = null;
   options = [];
 }
@@ -5839,12 +6087,25 @@ function filters() {
 }
 async function routePage() {
   const token = ++generation;
+  if (screen === "live" && game && (saveBlocked || game.result && (!outcomeSaved || outcomePending))) {
+    history.replaceState(null, "", "#" + route);
+    return;
+  }
+  if (screen === "live" && ongoing()) {
+    try {
+      snapshot(game);
+    } catch {
+      history.replaceState(null, "", "#" + route);
+      pauseForSave();
+      return;
+    }
+  }
   route = new URLSearchParams(location.hash.slice(1));
   const name = route.get("page");
   leave(name);
   try {
     if (name === "settings") return change("settings");
-    if (name === "setup") return setup();
+    if (name === "setup") return setup(token);
     if (name === "live") {
       const data = restore();
       if (data && !data.result) return resume(data);
@@ -5879,7 +6140,7 @@ async function routePage() {
     notice("\u5BFE\u5C40\u30C7\u30FC\u30BF\u3092\u8AAD\u307F\u8FBC\u3081\u307E\u305B\u3093\u3067\u3057\u305F");
   }
 }
-function setup() {
+async function setup(token) {
   change("setup");
   const existing = restore(), saved = existing && !existing.result;
   $("config").hidden = !!saved;
@@ -5900,31 +6161,65 @@ function setup() {
   }
   orient(side);
   showRival(rival);
+  centerLevel(+$("level").value);
+  try {
+    const games = await list();
+    if (token !== generation) return;
+    setupGames = games;
+    showRival(rival);
+  } catch {
+    if (token === generation) notice("\u6226\u7E3E\u3092\u8AAD\u307F\u8FBC\u3081\u307E\u305B\u3093\u3067\u3057\u305F");
+  }
 }
 function showRival(id) {
   rival = (id + 8) % 8;
-  const [name, type, book] = rivals[rival];
+  const [name, type] = rivals[rival];
+  const rank = +$("level").value;
   $("rivalName").textContent = name;
-  const material = materials[rival];
-  $("material").dataset.skin = material;
-  $("material").replaceChildren(
-    stone("\u738B"),
-    node("span", sets[material] + "\u306E\u76E4\u3068\u99D2")
-  );
-  $("style").textContent = type + (book ? "\u3000" + strategies[book] : "");
-  dress($("profile"), rival, +$("level").value);
-  $("roster").replaceChildren(
-    ...rivals.map(([name2], i) => {
-      const b = button(name2, "", () => showRival(i));
-      b.setAttribute("aria-pressed", i === rival);
-      return b;
-    })
+  $("style").textContent = type;
+  $("rivalRate").textContent = "\u52DD\u7387 " + tally(
+    setupGames.filter(
+      (g) => g.startPly == null && g.level === rank && g.rival === rival
+    )
+  ).rate;
+  const roster = $("roster");
+  if (roster.dataset.rank !== String(rank)) {
+    roster.dataset.rank = rank;
+    roster.replaceChildren(
+      ...rivalsForLevel(rank).map(([name2], i) => {
+        const b = button("", "rivalIcon", () => showRival(i));
+        b.ariaLabel = name2;
+        dress(b, i, rank);
+        return b;
+      })
+    );
+  }
+  [...roster.children].forEach(
+    (b, i) => b.setAttribute("aria-pressed", i === rival)
   );
 }
+var rivalsForLevel = (rank) => rivals;
 function orient(color) {
   side = color;
-  for (const c of ["black", "white"])
+  for (const c of ["black", "random", "white"])
     $(c).setAttribute("aria-pressed", c === side);
+}
+function chooseLevel(rank) {
+  $("level").value = String(rank);
+  [...$("levelWheel").children].forEach(
+    (b, i) => b.setAttribute("aria-pressed", i === rank)
+  );
+  showRival(rival);
+}
+function centerLevel(rank) {
+  const wheel = $("levelWheel"), b = wheel.children[rank];
+  if (!b) return;
+  wheel.style.setProperty(
+    "--level-gutter",
+    Math.max(0, (wheel.clientWidth - b.offsetWidth) / 2) + "px"
+  );
+  wheel.scrollLeft += b.getBoundingClientRect().left + b.offsetWidth / 2 - wheel.getBoundingClientRect().left - wheel.clientWidth / 2;
+  chooseLevel(rank);
 }
 async function start() {
   navigator.storage?.persist?.().catch(() => {
@@ -5945,7 +6240,7 @@ async function start() {
     try {
       snapshot({
         id: crypto.randomUUID(),
-        side,
+        side: side === "random" ? Math.random() < 0.5 ? "black" : "white" : side,
         level: +$("level").value,
         rival,
         book: opening(rival),
@@ -5956,7 +6251,12 @@ async function start() {
         started: Date.now()
       });
     } catch {
-      notice("\u4E00\u6642\u4FDD\u5B58\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F");
+      confirmation("\u5BFE\u5C40\u3092\u958B\u59CB\u3067\u304D\u307E\u305B\u3093", () => {
+      }, {
+        message: "\u4E00\u6642\u4FDD\u5B58\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002\u7A7A\u304D\u5BB9\u91CF\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
+        yes: "\u9589\u3058\u308B",
+        required: true
+      });
       return;
     }
   }
@@ -5984,15 +6284,8 @@ function resume(data) {
   dress($("backdrop"), game.rival, game.level);
   if (moving) actor = animate($("backdrop"), game.rival, game.level);
   $("stage").classList.toggle("moving", moving && !actor);
-  const tendency = rivals[game.rival]?.[1] || "";
   $("table").dataset.rival = game.rival;
   $("name").textContent = person(game);
-  $("strength").textContent = levels[game.level];
-  $("tendency").textContent = tendency.replace(/(急戦|持久戦)派$/, "").replace("\u30D0\u30E9\u30F3\u30B9\u6D3E", "\u30FB\u30D0\u30E9\u30F3\u30B9");
-  $("opening").setAttribute("aria-label", tendency);
-  $("trait").style.display = /急戦|持久戦/.test(tendency) ? "" : "none";
-  $("sword").style.display = tendency.includes("\u6025\u6226") ? "" : "none";
-  $("shield").style.display = tendency.includes("\u6301\u4E45\u6226") ? "" : "none";
   if (moving && !actor) blink();
   analyst = new LiveAnalyst(game, update, analysisOptions);
   advance();
@@ -6011,14 +6304,14 @@ function clickSquare(square2) {
   if (choices.length === 1) return play(choices[0]);
   if (choices.length === 2) {
     $("plain").onclick = () => {
-      $("promote").close();
+      closeModal("promote");
       play(choices[0]);
     };
     $("promoted").onclick = () => {
-      $("promote").close();
+      closeModal("promote");
       play(choices[1]);
     };
-    $("promote").showModal();
+    showModal("promote", () => closeModal("promote"));
   } else select(null);
 }
 function stone(name, flip = false) {
@@ -6043,39 +6336,61 @@ function drawBoard() {
   const flip = bottom === "white";
   const cells = flip ? [...Square.all].reverse() : Square.all;
   const last = record.current.move?.to;
-  $("files").replaceChildren(
-    ...[...flip ? "123456789" : "987654321"].map((c) => node("small", c))
-  );
-  $("ranks").replaceChildren(
-    ...(flip ? [...ranks2].reverse() : [...ranks2]).map((c) => node("small", c))
-  );
-  $("board").replaceChildren(
-    ...cells.map((sq2, i) => {
-      const piece = p.board.at(sq2);
-      const el = button("", "cell", () => clickSquare(sq2));
-      if ([20, 23, 47, 50].includes(i)) el.classList.add("star");
-      if (last?.equals(sq2)) el.classList.add("last");
-      if (selection?.usi === sq2.usi) el.classList.add("selected");
-      if (options.some((m) => m.to.equals(sq2))) {
-        el.classList.add("target");
-        if (piece) el.classList.add("capture");
-      }
+  const grid = $("board");
+  if (grid.dataset.orientation !== bottom || grid.children.length !== 81) {
+    grid.dataset.orientation = bottom;
+    $("files").replaceChildren(
+      ...[...flip ? "123456789" : "987654321"].map((c) => node("small", c))
+    );
+    $("ranks").replaceChildren(
+      ...(flip ? [...ranks2].reverse() : [...ranks2]).map(
+        (c) => node("small", c)
+      )
+    );
+    grid.replaceChildren(
+      ...cells.map((sq2, i) => {
+        const el = button("", "cell", () => clickSquare(sq2));
+        el.dataset.square = sq2.usi;
+        if ([20, 23, 47, 50].includes(i)) el.classList.add("star");
+        return el;
+      })
+    );
+  }
+  cells.forEach((sq2, i) => {
+    const piece = p.board.at(sq2), el = grid.children[i];
+    const key3 = piece ? piece.color + piece.type : "-";
+    if (el.dataset.piece !== key3) {
+      el.dataset.piece = key3;
       const name = piece ? pieceTypeToStringForBoard(piece.type) : "";
       el.setAttribute(
         "aria-label",
         sq2.file + ranks2[sq2.rank - 1] + (piece ? " " + label(piece.color) + " " + name : "")
       );
-      el.dataset.square = sq2.usi;
-      if (piece) el.append(stone(name, piece.color !== bottom));
-      return el;
-    })
-  );
+      el.replaceChildren(
+        ...piece ? [stone(name, piece.color !== bottom)] : []
+      );
+    }
+    const target = options.some((m) => m.to.equals(sq2));
+    el.classList.toggle("last", !!last?.equals(sq2));
+    el.classList.toggle("selected", selection?.usi === sq2.usi);
+    el.classList.toggle("target", target);
+    el.classList.toggle("capture", target && !!piece);
+  });
   for (const [id, c] of [
     ["upper", reverseColor(bottom)],
     ["lower", bottom]
   ]) {
     const area = $(id);
     area.classList.toggle("active", p.color === c && screen === "live");
+    const key3 = [
+      c,
+      bottom,
+      human(),
+      selection,
+      ...handPieceTypes.map((t) => p.hand(c).count(t))
+    ].join("|");
+    if (area.dataset.key === key3) continue;
+    area.dataset.key = key3;
     area.replaceChildren();
     for (const t of [...handPieceTypes].reverse()) {
       const n = p.hand(c).count(t);
@@ -6102,10 +6417,11 @@ function play(move) {
   reuseCandidateValue(game, index);
   selection = null;
   options = [];
-  save();
-  advance(since);
+  logEvent("live-position", { ply: index });
+  if (save() !== false) advance(since);
 }
 function advance(since = performance.now()) {
+  if (saveBlocked) return;
   const p = record.position;
   if (record.repetition) {
     const loser = record.perpetualCheck;
@@ -6124,71 +6440,98 @@ function advance(since = performance.now()) {
   if (!human()) cpuTurn(since);
 }
 async function cpuTurn(since) {
-  const token = ++epoch;
-  const p = record.position;
-  const evaluator = analyst;
-  const level = game.level;
-  const valid = () => epoch === token && screen === "live" && ongoing();
-  const evaluation = evaluator.cpuTurn(index, since + 9700);
-  const decide = async () => {
-    let base;
-    if (game.book !== "none") {
-      let timer;
-      try {
-        const moves = await Promise.race([
-          lookup(p, "peta"),
-          new Promise((_, reject) => {
-            timer = setTimeout(
-              reject,
-              Math.max(0, Math.min(1500, since + 9800 - performance.now()))
-            );
-          })
-        ]);
-        const row = moves[0];
-        if (row) base = { move: row.pv[0], score: row.score };
-      } catch {
-        if (valid()) notice("\u5B9A\u8DE1\u3092\u53D6\u5F97\u3067\u304D\u306A\u3044\u305F\u3081\u901A\u5E38\u63A2\u7D22\u3092\u4F7F\u3044\u307E\u3059\u3002");
-      } finally {
-        clearTimeout(timer);
-      }
+  const token = ++epoch, p = record.position, evaluator = analyst, level = game.level;
+  const valid = () => epoch === token && screen === "live" && ongoing() && !saveBlocked;
+  const acceptMove = (usi2) => {
+    if (usi2 === "resign" || usi2 === "win") return true;
+    const move2 = usi2 && p.createMoveByUSI(usi2);
+    return !!move2 && p.isValidMove(move2);
+  };
+  const evaluation = evaluator.cpuTurn(index, since + 9700).catch(() => {
+    if (valid()) evaluator.pause();
+  });
+  let base;
+  if (game.book !== "none") {
+    let timer2;
+    const controller = cpuBookController = new AbortController();
+    try {
+      timer2 = setTimeout(
+        () => controller.abort(),
+        Math.max(0, Math.min(1500, since + normalCpuMs - performance.now()))
+      );
+      const moves = await lookup(p, "peta", controller.signal);
+      const row = moves[0];
+      if (row) base = { move: row.pv[0], score: row.score };
+    } catch {
+    } finally {
+      clearTimeout(timer2);
     }
-    if (!valid()) return;
-    const settings = opponent(level);
+  }
+  const decide = (start2) => new Promise((resolve) => {
+    const settings = {
+      ...opponent(level),
+      acceptMove,
+      hardLimit: Math.max(1, hardCpuMs - (performance.now() - start2))
+    };
     if (base) {
       settings.book = { sfen: p.getSFEN(index + 1), base };
       settings.count = 1;
     }
-    return new Promise(
-      (resolve) => cpu.run(
-        positionCommand(index),
-        settings,
-        (rows, best) => resolve(choose(rows, best, level)),
-        null,
-        () => resolve(void 0),
-        Math.max(1, 9800 - (performance.now() - since))
-      )
+    cpu.run(
+      positionCommand(index),
+      settings,
+      (rows, best) => {
+        const selected = choose(rows, best, level);
+        resolve(
+          acceptMove(selected) ? selected : acceptMove(best) ? best : void 0
+        );
+      },
+      null,
+      () => resolve(void 0),
+      Math.max(1, normalCpuMs - (performance.now() - start2))
     );
-  };
-  const [usi] = await Promise.all([
-    decide().catch(() => {
-      if (valid()) cpu.stop();
-    }),
-    evaluation.catch(() => {
-      if (valid()) evaluator.pause();
-    })
-  ]);
+  });
+  let usi;
+  for (let attempt = 0; attempt < 2 && valid(); attempt++) {
+    if (attempt) {
+      cpu.dispose();
+      cpuStatus = "CPU\u518D\u8D77\u52D5\u4E2D";
+      renderLive();
+      logEvent("cpu-retry", { ply: index });
+    }
+    try {
+      usi = await decide(attempt ? performance.now() : since);
+    } catch {
+      usi = void 0;
+    }
+    if (usi) break;
+  }
+  await evaluation;
   if (!valid()) return;
   const delay = 520 - (performance.now() - since);
   if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
   if (!valid()) return;
+  cpuStatus = "";
   if (usi === "resign") return finish(game.side, "CPU\u6295\u4E86");
   if (usi === "win") return finish(p.color, "\u5165\u7389\u5BA3\u8A00\u52DD\u3061");
   const move = usi && p.createMoveByUSI(usi);
-  if (move && p.isValidMove(move)) play(move);
-  else
-    notice(
-      "CPU\u306E\u601D\u8003\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002\u518D\u8AAD\u307F\u8FBC\u307F\u3059\u308B\u3068\u3053\u306E\u5C40\u9762\u304B\u3089\u518D\u958B\u3067\u304D\u307E\u3059\u3002"
-    );
+  if (move && p.isValidMove(move)) return play(move);
+  cpuStatus = "CPU\u505C\u6B62\u4E2D";
+  renderLive();
+  confirmation(
+    "CPU\u306E\u601D\u8003\u306B\u5931\u6557\u3057\u307E\u3057\u305F",
+    () => {
+      closeModal("confirmDialog");
+      cpuStatus = "";
+      cpuTurn(performance.now());
+    },
+    {
+      message: "\u68CB\u8B5C\u306F\u4FDD\u6301\u3057\u3066\u3044\u307E\u3059\u3002\u540C\u3058\u5C40\u9762\u304B\u3089\u518D\u8A66\u884C\u3067\u304D\u307E\u3059\u3002",
+      yes: "\u518D\u8A66\u884C",
+      no: "\u4E2D\u65AD",
+      cancel: () => navigate("title")
+    }
+  );
 }
 async function finish(winner, reason) {
   if (!ongoing()) return;
@@ -6210,11 +6553,14 @@ async function finish(winner, reason) {
     snapshot(g);
   } catch {
   }
+  outcomePending = true;
   try {
-    await archive(g);
+    await persistArchive(g);
+    outcomeSaved = true;
   } catch {
-    notice("\u68CB\u8B5C\u306E\u4FDD\u5B58\u306B\u5931\u6557\u3057\u307E\u3057\u305F");
-    return;
+    outcomeSaved = false;
+  } finally {
+    outcomePending = false;
   }
   if (token !== epoch) return;
   if (actor && winner) {
@@ -6223,22 +6569,46 @@ async function finish(winner, reason) {
     drawBoard();
     $("last").textContent = reason;
     delete $("stage").dataset.verdict;
-    await actor.outcome(winner !== g.side);
+    try {
+      await actor.outcome(winner !== g.side);
+    } catch (e) {
+      logEvent("outcome-animation-error", { message: String(e) });
+    }
   }
   if (token !== epoch) return;
   drawBoard();
   $("outcomeTitle").textContent = g.result;
   $("outcomeSummary").textContent = about(g) + "\u3000" + index + "\u624B " + reason + (g.startPly != null ? "\uFF08\u9014\u4E2D\u5C40\u9762\u304B\u3089\uFF09" : "");
-  $("outcome").showModal();
+  $("outcomeError").textContent = "\u68CB\u8B5C\u3092\u4FDD\u5B58\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F\u3002\u30DC\u30BF\u30F3\u3092\u62BC\u3059\u3068\u518D\u8A66\u884C\u3057\u307E\u3059\u3002";
+  $("outcomeError").hidden = outcomeSaved;
+  showModal("outcome");
 }
-$("outcome").oncancel = (e) => e.preventDefault();
-$("analyze").onclick = () => navigate("review", { id: game.id, ply: index }, true);
-$("toTitle").onclick = () => navigate("title", {}, true);
-$("rematch").onclick = () => launch(game.startPly);
+function outcomeAction(action) {
+  return () => modalAction("outcome", "outcomeError", async () => {
+    if (!outcomeSaved) {
+      try {
+        await persistArchive(game);
+        outcomeSaved = true;
+      } catch (e) {
+        throw new Error(
+          "\u68CB\u8B5C\u3092\u4FDD\u5B58\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F\u3002\u7A7A\u304D\u5BB9\u91CF\u3092\u78BA\u8A8D\u3057\u3066\u518D\u8A66\u884C\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
+          { cause: e }
+        );
+      }
+    }
+    action();
+  });
+}
+$("analyze").onclick = outcomeAction(
+  () => navigate("review", { id: game.id, ply: index }, true)
+);
+$("toTitle").onclick = outcomeAction(() => navigate("title", {}, true));
+$("rematch").onclick = outcomeAction(() => launch(game.startPly));
 $("practice").onclick = () => launch(index);
 function launch(startPly) {
   try {
-    if (restore()) return notice("\u4E2D\u65AD\u4E2D\u306E\u5BFE\u5C40\u3092\u7D42\u4E86\u3057\u3066\u304B\u3089\u958B\u59CB\u3057\u3066\u304F\u3060\u3055\u3044");
+    if (restore() && !($("outcome").open && outcomeSaved && restore()?.id === game.id))
+      return notice("\u4E2D\u65AD\u4E2D\u306E\u5BFE\u5C40\u3092\u7D42\u4E86\u3057\u3066\u304B\u3089\u958B\u59CB\u3057\u3066\u304F\u3060\u3055\u3044");
     const moves = game.moves.slice(0, startPly ?? 0);
     if (variation) moves.push(...variation.moves.slice(0, variation.step));
     const next = {
@@ -6246,7 +6616,7 @@ function launch(startPly) {
       side: game.side,
       level: game.level,
       rival: game.rival ?? 0,
-      effects: game.effects !== false,
+      effects: $("effects").checked,
       book: game.book ?? opening(game.rival ?? 0),
       moves,
       marks: [],
@@ -6275,8 +6645,7 @@ function mark() {
   if (!ongoing()) return;
   if (!game.marks.includes(index)) {
     game.marks.push(index);
-    save();
-    analyst.schedule();
+    if (save() !== false) analyst.schedule();
   }
   renderLive();
 }
@@ -6289,6 +6658,7 @@ function format(row) {
 }
 function update(ply, done) {
   if (!analyst) return;
+  scoreRevision++;
   if (done) save();
   else delayedSave();
   if (screen === "review") {
@@ -6300,6 +6670,7 @@ function update(ply, done) {
   reactToMove();
 }
 function reactToMove() {
+  if (saveBlocked || cpuStatus) return;
   const mine = index % 2 === (game.side === "black" ? 1 : 0) ? index : index - 1;
   const verdict = grade(game, mine);
   if (!game.effects || mine <= flashed || !verdict) return;
@@ -6327,15 +6698,26 @@ function bookStar() {
   const sfen = record.position.sfen.split(" ").slice(0, 3).join(" ");
   const known = (!variation || variation.step === 0) && !!game.scores[index]?.book;
   if (bookMarker?.sfen !== sfen) {
-    const state = bookMarker = { sfen, hit: known };
+    clearTimeout(bookTimer);
+    bookMarker?.controller?.abort();
+    const state = bookMarker = {
+      sfen,
+      hit: known,
+      controller: new AbortController()
+    };
     if (!known)
-      hasBookPosition(sfen).then((hit) => {
-        if (bookMarker !== state || !hit) return;
-        state.hit = true;
-        if (screen === "live") renderLive();
-        else if (screen === "review") renderInfo();
-      }).catch(() => {
-      });
+      bookTimer = setTimeout(
+        () => {
+          hasBookPosition(sfen, state.controller.signal).then((hit) => {
+            if (bookMarker !== state || !hit) return;
+            state.hit = true;
+            if (screen === "live") renderLive();
+            else if (screen === "review") renderInfo();
+          }).catch(() => {
+          });
+        },
+        screen === "review" ? 180 : 0
+      );
   }
   if (known) bookMarker.hit = true;
   return bookMarker.hit ? "\u2605 " : "";
@@ -6343,8 +6725,8 @@ function bookStar() {
 var exitWithoutRecord = () => game.startPly == null && game.moves.length <= 20;
 function renderLive() {
   $("resign").textContent = exitWithoutRecord() ? "\u7D42\u4E86" : "\u6295\u4E86";
-  if (!$("stage").dataset.verdict)
-    $("last").textContent = record.position.checked ? "\u738B\u624B" : "";
+  if (cpuStatus || !$("stage").dataset.verdict)
+    $("last").textContent = cpuStatus || (record.position.checked ? "\u738B\u624B" : "");
   const s = positionValue(game, index);
   if (s) actor?.score(value(s) * (game.side === "black" ? -1 : 1));
   const score = $("liveEval");
@@ -6392,6 +6774,7 @@ function openReview(data, ply) {
       return b;
     })
   );
+  reviewRecord = buildRecord(game);
   analyst = new Analyst(game, update, analysisOptions);
   seek(ply);
 }
@@ -6408,7 +6791,6 @@ function centerMove(ply = index) {
   scheduleWheel();
 }
 function scheduleWheel() {
-  clearTimeout(wheelTimer);
   if (screen !== "review" || !game) return;
   const moves = $("moves");
   const h = moves.firstElementChild.getBoundingClientRect().height;
@@ -6418,7 +6800,7 @@ function scheduleWheel() {
   );
   moves.querySelector(".chosen")?.classList.remove("chosen");
   moves.children[ply].classList.add("chosen");
-  if (ply !== index) wheelTimer = setTimeout(() => seek(ply), 200);
+  if (ply !== index) seek(ply, false);
 }
 $("moves").onscroll = scheduleWheel;
 $("flipBoard").onclick = () => {
@@ -6426,7 +6808,7 @@ $("flipBoard").onclick = () => {
   $("flipBoard").setAttribute("aria-pressed", flipped);
   drawBoard();
 };
-function seek(ply) {
+function seek(ply, center = true) {
   if (screen !== "review" || !game || ply < 0 || ply > game.moves.length)
     return;
   clearTimeout(wheelTimer);
@@ -6434,18 +6816,25 @@ function seek(ply) {
   if (saveTimer) save();
   variation = null;
   index = ply;
-  record = buildRecord(game, ply);
+  reviewRecord.goto(ply);
+  record = reviewRecord;
+  logEvent("review-position", { ply });
   if (dragId == null) {
     route.set("ply", ply);
     history.replaceState(null, "", "#" + route);
-    analyst.focus(ply, true);
+    wheelTimer = setTimeout(() => {
+      if (screen === "review" && index === ply && !document.hidden) {
+        analyst.focus(ply, true);
+        renderInfo();
+      }
+    }, 200);
   }
   $("prev").disabled = !ply;
   $("next").disabled = ply === game.moves.length;
   $("moves").querySelector("[aria-current]")?.removeAttribute("aria-current");
   $("moves").children[index].setAttribute("aria-current", "step");
   render();
-  centerMove();
+  if (center) centerMove();
 }
 var graphLeft = 33;
 var graphRight = 7;
@@ -6453,6 +6842,12 @@ function plot() {
   const c = $("graph"), scale = window.devicePixelRatio || 1;
   const w = c.clientWidth, h = c.clientHeight, n = game.moves.length;
   if (!w || !h) return;
+  const cursor = $("graphCursor");
+  cursor.style.left = graphLeft + (w - graphLeft - graphRight) * index / (n || 1) + "px";
+  c.setAttribute("aria-valuenow", index);
+  const key3 = [game.id, scoreRevision, w, h, scale].join("|");
+  if (graphKey === key3) return;
+  graphKey = key3;
   c.width = w * scale;
   c.height = h * scale;
   c.setAttribute("aria-valuemax", n);
@@ -6490,11 +6885,6 @@ function plot() {
     ctx.fillStyle = "#61422a";
     ctx.fillRect(x(i) - 1.3, y(scores[i]) - 1.3, 2.6, 2.6);
     if (lost500(scores[i - 1], scores[i], i)) bad2.push(i);
-  }
-  line(x(index), 0, x(index), h, "#156592", 1.8);
-  if (scores[index] != null) {
-    ctx.fillStyle = "#156592";
-    ctx.fillRect(x(index) - 4, y(scores[index]) - 4, 8, 8);
   }
   for (const i of bad2) {
     ctx.beginPath();
@@ -6564,13 +6954,21 @@ function renderInfo() {
   $("balance").classList.toggle("unknown", !shown);
   plot();
   $("branch").hidden = !variation;
-  $("suggestions").hidden = !!variation;
-  if (variation) return;
-  const rows = (s?.lines || (s?.pv ? [s] : [])).slice(0, 3);
+  $("scoreTitle").classList.toggle("variant", !!variation);
+  $("pins").hidden = !!variation || !game.marks.length;
+  $("suggestions").hidden = false;
+  const rows = variation?.rows || (s?.lines || (s?.pv ? [s] : [])).slice(0, 3);
   const lines2 = $("lines"), continuation = $("continuation");
-  const key2 = JSON.stringify([game.id, index, rows, selectedMove, busy]);
-  if (lines2.dataset.key === key2) return;
-  lines2.dataset.key = key2;
+  const key3 = JSON.stringify([
+    game.id,
+    index,
+    rows,
+    selectedMove,
+    busy,
+    variation?.step
+  ]);
+  if (lines2.dataset.key === key3) return;
+  lines2.dataset.key = key3;
   lines2.replaceChildren();
   continuation.replaceChildren();
   const selected = Math.max(
@@ -6578,7 +6976,7 @@ function renderInfo() {
     rows.findIndex((row) => row.pv[0] === selectedMove)
   );
   rows.forEach((row, i) => {
-    const p = record.position.clone(), moves = [], texts = [];
+    const p = reviewRecord.position.clone(), moves = [], texts = [];
     for (const usi of row.pv.slice(0, 8)) {
       const move = p.createMoveByUSI(usi);
       if (!move || !p.isValidMove(move)) break;
@@ -6588,10 +6986,16 @@ function renderInfo() {
     }
     if (!moves.length) return;
     const preview = (n) => {
-      variation = { moves, step: 0, row, book: s.book };
+      variation = { moves, step: 0, row, rows, book: s?.book };
+      selectedMove = moves[0];
       step(n);
     };
     const b = button("", "candidate", () => {
+      if (variation) {
+        variation = null;
+        record = reviewRecord;
+        drawBoard();
+      }
       selectedMove = moves[0];
       renderInfo();
     });
@@ -6607,9 +7011,17 @@ function renderInfo() {
     b.ariaLabel = texts[0] + " \u5148\u624B\u306E\u8A55\u4FA1\u5024 " + format(row);
     lines2.append(b);
     if (i === selected) {
-      continuation.append(button("\u518D\u751F", "preview", () => preview(1)));
-      texts.slice(1).forEach((text, k2) => {
-        const cell = button("", "pvMove", () => preview(k2 + 2));
+      texts.forEach((text, k2) => {
+        const cell = button(
+          "",
+          "pvMove" + (k2 === 0 ? " preview" : ""),
+          () => preview(k2 + 1)
+        );
+        cell.ariaLabel = k2 + 1 + "\u624B\u76EE " + text;
+        cell.setAttribute(
+          "aria-pressed",
+          !!variation && variation.step === k2 + 1
+        );
         cell.append(
           node("span", text.slice(0, 3)),
           node("span", text.slice(3))
@@ -6633,8 +7045,6 @@ function step(delta) {
   }
   variation.step = next;
   record = r;
-  $("stepPrev").disabled = !next;
-  $("stepNext").disabled = next === variation.moves.length;
   $("stepText").textContent = next ? "\u8AAD\u307F\u7B4B " + next + "\u624B\u76EE " + r.current.displayText : "\u8AAD\u307F\u7B4B\u306E\u958B\u59CB\u5C40\u9762";
   render();
 }
@@ -6815,10 +7225,10 @@ async function showHomework(games, token) {
     const p = new Position();
     for (let ply = 0; ply <= full.moves.length; ply++) {
       if (wanted.has(ply)) {
-        const key2 = p.getSFEN(1);
-        if ((marks || !seen.has(key2)) && hasMove(p)) {
+        const key3 = p.getSFEN(1);
+        if ((marks || !seen.has(key3)) && hasMove(p)) {
           entries.push({ g, id: g.id, ply, color: p.color });
-          seen.add(key2);
+          seen.add(key3);
         }
       }
       if (ply < full.moves.length) p.doMove(p.createMoveByUSI(full.moves[ply]));
@@ -6967,33 +7377,63 @@ $("all").onclick = () => navigate("archive");
 $("filter").onclick = () => navigate("archive", { tab: "strategy" });
 $("backArchive").onclick = () => route.has("book") ? navigate("archive", { tab: "strategy" }) : navigate("title");
 $("toHistory").onclick = () => navigate("archive", filters());
-$("level").onchange = () => showRival(rival);
-$("rivalPrev").onclick = () => showRival(rival - 1);
-$("rivalNext").onclick = () => showRival(rival + 1);
+$("level").onchange = () => centerLevel(+$("level").value);
 $("start").onclick = start;
 $("mark").onclick = mark;
-$("suspend").onclick = () => navigate("title");
-$("resign").onclick = () => {
-  if (!ongoing()) return;
-  if (exitWithoutRecord()) {
-    if (!confirm("\u68CB\u8B5C\u3092\u4FDD\u5B58\u305B\u305A\u306B\u7D42\u4E86\u3057\u307E\u3059\u304B\uFF1F \u3053\u306E\u5BFE\u5C40\u306F\u518D\u958B\u3067\u304D\u307E\u305B\u3093\u3002"))
-      return;
-    try {
-      discard(game.id);
-    } catch {
-      return notice("\u4E2D\u65AD\u30C7\u30FC\u30BF\u3092\u524A\u9664\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F");
-    }
-    game = null;
-    return navigate("title", {}, true);
+$("suspend").onclick = () => {
+  if (saveBlocked) return;
+  try {
+    snapshot(game);
+  } catch {
+    return pauseForSave();
   }
-  if (confirm("\u6295\u4E86\u3057\u3066\u68CB\u8B5C\u3092\u4FDD\u5B58\u3057\u307E\u3059\u304B\uFF1F"))
-    finish(reverseColor(game.side), "\u6295\u4E86");
+  navigate("title");
+};
+$("resign").onclick = () => {
+  if (!ongoing() || saveBlocked) return;
+  epoch++;
+  cpuBookController?.abort();
+  cpu.stop();
+  analyst?.pause();
+  const cancel = () => {
+    if (ongoing() && !document.hidden) {
+      cpuStatus = "";
+      advance();
+    }
+  };
+  if (exitWithoutRecord())
+    confirmation(
+      "\u5BFE\u5C40\u3092\u7D42\u4E86\u3057\u307E\u3059\u304B\uFF1F",
+      () => {
+        try {
+          discard(game.id);
+        } catch {
+          throw new Error(
+            "\u4E2D\u65AD\u30C7\u30FC\u30BF\u3092\u524A\u9664\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F\u3002\u518D\u8A66\u884C\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
+          );
+        }
+        game = null;
+        navigate("title", {}, true);
+      },
+      { message: "\u624B\u6570\u304C\u77ED\u3044\u305F\u3081\u68CB\u8B5C\u306F\u4FDD\u5B58\u3055\u308C\u307E\u305B\u3093\u3002", cancel }
+    );
+  else
+    confirmation(
+      "\u6295\u4E86\u3057\u307E\u3059\u304B\uFF1F",
+      () => {
+        closeModal("confirmDialog");
+        finish(reverseColor(game.side), "\u6295\u4E86");
+      },
+      { cancel }
+    );
 };
 $("prev").onclick = () => seek(index - 1);
 $("next").onclick = () => seek(index + 1);
-$("return").onclick = () => seek(index);
-$("stepPrev").onclick = () => step(-1);
-$("stepNext").onclick = () => step(1);
+$("return").onclick = () => {
+  variation = null;
+  record = reviewRecord;
+  render();
+};
 $("pins").onclick = () => seek(game.marks.find((i) => i > index) ?? game.marks[0]);
 $("savePoint").onclick = () => {
   if (variation) return;
@@ -7009,7 +7449,34 @@ $("savePoint").onclick = () => {
 };
 $("black").onclick = () => orient("black");
 $("white").onclick = () => orient("white");
-levels.forEach((text, i) => $("level").add(new Option(text, String(i))));
+$("random").onclick = () => orient("random");
+levels.forEach((text, i) => {
+  $("level").add(new Option(text, String(i)));
+  $("levelWheel").append(button(text, "levelOption", () => centerLevel(i)));
+});
+$("levelWheel").onscroll = () => {
+  const wheel = $("levelWheel"), midpoint = wheel.getBoundingClientRect().left + wheel.clientWidth / 2;
+  let best = 0, distance = Infinity;
+  [...wheel.children].forEach((b, i) => {
+    const r = b.getBoundingClientRect(), d = Math.abs(r.left + r.width / 2 - midpoint);
+    if (d < distance) {
+      distance = d;
+      best = i;
+    }
+  });
+  if (+$("level").value !== best) chooseLevel(best);
+};
+try {
+  $("effects").checked = localStorage.getItem("jyuku:effects") !== "off";
+} catch {
+}
+$("effects").onchange = () => {
+  try {
+    localStorage.setItem("jyuku:effects", $("effects").checked ? "on" : "off");
+  } catch {
+    notice("\u8A2D\u5B9A\u3092\u4FDD\u5B58\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F");
+  }
+};
 $("level").value = "3";
 for (const el of document.querySelectorAll("[data-go]"))
   el.onclick = () => navigate(
@@ -7017,12 +7484,6 @@ for (const el of document.querySelectorAll("[data-go]"))
     el.dataset.go === "settings" ? { from: screen } : {}
   );
 $("settingsBack").onclick = () => navigate(route.get("from") === "title" ? "title" : "setup");
-var sets = {
-  hinoki: "\u30D2\u30CE\u30AD",
-  kaya: "\u69A7\uFF08\u304B\u3084\uFF09",
-  lacquer: "\u6F06\u5857\u308A",
-  marble: "\u5927\u7406\u77F3"
-};
 var cancelPinch = (event) => {
   if (event.cancelable) event.preventDefault();
 };
@@ -7053,19 +7514,28 @@ window.addEventListener("resize", () => {
     centerMove();
   }
   if (screen === "archive") renderArchive();
+  if (screen === "setup") centerLevel(+$("level").value);
 });
 document.addEventListener("visibilitychange", () => {
+  logEvent("visibility", { hidden: document.hidden });
+  flushDiagnostics();
   if (document.hidden) {
+    clearTimeout(wheelTimer);
     save();
     if (screen === "live" && ongoing()) {
       epoch++;
+      cpuBookController?.abort();
       cpu.stop();
     }
     analyst?.pause();
     remaining?.pause();
   } else if (analyst && (screen !== "live" || ongoing())) {
-    if (screen === "live") advance();
-    else if (screen === "tasks") analyst.focus(index, true);
+    if (screen === "live") {
+      if (!saveBlocked && !$("confirmDialog").open) {
+        cpuStatus = "";
+        advance();
+      }
+    } else if (screen === "tasks") analyst.focus(index, true);
     else {
       analyst.focus(index, true);
       render();
@@ -7073,16 +7543,14 @@ document.addEventListener("visibilitychange", () => {
   } else remaining?.focus(-1, false);
 });
 window.addEventListener("online", () => {
-  clearTimeout(wheelTimer);
-  $("outcome").close();
-  flipped = false;
-  dragId = null;
+  bookMarker?.controller?.abort();
   bookMarker = null;
-  if (!game) return;
-  if (screen === "live") renderLive();
-  else if (screen === "review") renderInfo();
+  if (screen === "live" && game) renderLive();
+  else if (screen === "review" && game) renderInfo();
 });
 window.addEventListener("pagehide", () => {
+  logEvent("pagehide");
+  flushDiagnostics();
   save();
   if (screen === "live" && ongoing()) {
     epoch++;
@@ -7091,9 +7559,22 @@ window.addEventListener("pagehide", () => {
   }
 });
 window.addEventListener("pageshow", (event) => {
-  if (event.persisted && !document.hidden && screen === "live" && ongoing() && analyst?.paused)
+  if (event.persisted && !document.hidden && screen === "live" && ongoing() && analyst?.paused && !saveBlocked && !$("confirmDialog").open)
     advance();
 });
+$("exportDiagnostics").onclick = () => {
+  flushDiagnostics();
+  const url = URL.createObjectURL(
+    new Blob([diagnosticText()], { type: "application/json" })
+  );
+  const link = node("a");
+  link.href = url;
+  link.download = "shogi-jyuku-diagnostics-" + Date.now() + ".json";
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 6e4);
+};
 $("exportGames").onclick = async () => {
   try {
     const data = await backup();
@@ -7177,6 +7658,8 @@ if ("serviceWorker" in navigator) {
       try {
         if (sessionStorage.getItem("jyuku:isolation")) return;
         sessionStorage.setItem("jyuku:isolation", "1");
+        logEvent("service-worker-reload");
+        flushDiagnostics();
         location.reload();
       } catch {
       }

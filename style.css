@@ -1999,3 +1999,214 @@ body[data-view="tasks"] #table {
     --size: min(100%, calc(100cqh - 226px));
   }
 }
+
+/* v0.9: rank wheel and eight equivalent opponent slots. */
+#setup #config {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: space-evenly;
+  gap: 8px;
+  overflow: auto;
+  min-height: 0;
+}
+#setup #config > * {
+  flex-shrink: 0;
+}
+.strengthField {
+  display: grid;
+  gap: 3px;
+  text-align: center;
+}
+#levelWheel {
+  position: relative;
+  display: flex;
+  overflow-x: auto;
+  scrollbar-width: none;
+  scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain;
+  gap: 5px;
+  padding: 3px 0;
+}
+#levelWheel::-webkit-scrollbar {
+  display: none;
+}
+#levelWheel::before,
+#levelWheel::after {
+  content: "";
+  flex: 0 0 max(0px, calc(var(--level-gutter, 0px) - 5px));
+}
+#levelWheel .levelOption {
+  flex: 0 0 clamp(58px, 20cqw, 100px);
+  scroll-snap-align: center;
+  height: clamp(35px, 6cqh, 46px);
+  padding: 0 4px;
+}
+#levelWheel .levelOption[aria-pressed="true"] {
+  background: var(--light);
+  border-color: #ac7b3b;
+  font-weight: 700;
+}
+#setup #roster {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  justify-items: center;
+  gap: 5px;
+}
+#roster button.rivalIcon {
+  position: relative;
+  display: block;
+  width: min(100%, 20cqh, 140px);
+  height: auto;
+  aspect-ratio: 1;
+  overflow: hidden;
+  padding: 0;
+  background: #f1e4d2;
+  border: 2px solid transparent;
+  border-radius: 9px;
+}
+#roster button.rivalIcon[aria-pressed="true"] {
+  border: 3px solid #8f592a;
+  background: #f0d7aa;
+  padding: 0;
+}
+#roster .actor {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+#setup .identity {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  text-align: center;
+  align-items: center;
+}
+#setup .identity #rivalName {
+  font-size: clamp(18px, 3.1cqh, 25px);
+}
+#setup .identity #rivalRate {
+  grid-column: 1/-1;
+}
+#setup .switch {
+  width: min(78%, 360px);
+}
+#setup .switch button {
+  min-width: 0;
+  font-size: clamp(12px, 3.5cqw, 16px);
+  padding: 0 3px;
+}
+#setup #start {
+  flex-shrink: 0;
+}
+@container (orientation: landscape) and (max-height: 550px) {
+  #setup #config {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto 1fr auto;
+    align-content: center;
+    gap: 4px 18px;
+  }
+  #setup .strengthField {
+    grid-area: 1/2;
+  }
+  #setup #roster {
+    grid-area: 1/1/4/2;
+    align-content: center;
+  }
+  #setup .identity {
+    grid-area: 2/2;
+  }
+  #setup #config .field {
+    grid-area: 3/2;
+  }
+  #roster button.rivalIcon {
+    width: min(100%, 26cqh, 115px);
+  }
+}
+#reviewPanel {
+  grid-template-rows: auto 22px minmax(0, 1fr) auto;
+}
+#balance {
+  height: 22px;
+  position: relative;
+}
+#balance > strong {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  font: 700 clamp(12px, 3.6cqw, 16px) / 1 system-ui;
+  color: #fff;
+  text-shadow:
+    0 1px 2px #241910,
+    1px 0 2px #241910;
+}
+#balance.unknown {
+  opacity: 1;
+  background: #807b73;
+}
+#balance.unknown > span {
+  background: #807b73;
+}
+#graphWrap {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+}
+#graph {
+  display: block;
+}
+#graphCursor {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: #156592;
+  transform: translateX(-1px);
+  pointer-events: none;
+}
+#branch {
+  height: auto;
+  display: flex;
+  grid-template-rows: none;
+  gap: 5px;
+  min-width: 0;
+  align-items: center;
+}
+#branch #stepText {
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#branch #return {
+  font-size: 11px;
+  padding: 2px 5px;
+  white-space: nowrap;
+  min-height: 23px;
+}
+#reviewPanel:has(#branch:not([hidden])) .measure {
+  flex-wrap: wrap;
+}
+#continuation .pvMove[aria-pressed="true"] {
+  color: #4b2a12;
+  background: #e8c78e;
+  box-shadow: inset 0 -2px #8f592a;
+}
+#continuation .pvMove {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+}
+.dialogActions {
+  display: flex;
+  gap: 8px;
+}
+.dialogActions button {
+  flex: 1;
+}
+.dialogError {
+  color: #9c3027;
+  font-size: 13px;
+}
