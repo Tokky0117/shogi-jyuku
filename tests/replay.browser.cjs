@@ -163,3 +163,32 @@ test("marked CPU turn is playable, and review cannot overwrite a suspended game"
     "false",
   );
 });
+
+test("bookmarks persist independently on add and removal across reloads", async (t) => {
+  const p = await open(t);
+  await p.tap("#savePoint");
+  await p.tap("#next");
+  await p.tap("#savePoint");
+  await p.tap("#prev");
+  await p.tap("#savePoint");
+  await p.waitForFunction(async () => {
+    const { loadGame } = await import("./storage.js");
+    const game = await loadGame(
+      new URLSearchParams(location.hash.slice(1)).get("id"),
+    );
+    return game?.marks.join(",") === "5";
+  });
+  await p.reload();
+  await p.waitForSelector("#moves [aria-current]");
+  assert.equal(
+    await p.locator("#savePoint").getAttribute("aria-pressed"),
+    "false",
+  );
+  await p.tap("#pins");
+  assert.equal(
+    await p.locator("#savePoint").getAttribute("aria-pressed"),
+    "true",
+  );
+  await p.tap("#savePoint");
+  assert.equal(await p.locator("#pins").isVisible(), false);
+});

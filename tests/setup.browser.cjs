@@ -41,6 +41,11 @@ test("rank wheel, portrait grid, random side and persistent title effects", asyn
   assert.equal(await p.locator("#opponent").innerText(),"宗玄");
   const g=await p.evaluate(()=>JSON.parse(localStorage.getItem("jyuku:playing")));
   assert.equal(g.side,"black");assert.equal(g.level,8);assert.equal(g.effects,false);
+  for(const expected of [true,false,true]){
+    await p.tap("#mark");
+    assert.equal(await p.locator("#mark").getAttribute("aria-pressed"),String(expected));
+    assert.deepEqual(await p.evaluate(()=>JSON.parse(localStorage.getItem("jyuku:playing")).marks),expected?[0]:[]);
+  }
   assert.deepEqual(errors,[]);
   await p.tap("#resign");assert.match(await p.locator("#confirmMessage").innerText(),/棋譜は保存されません/);
   await p.tap("#confirmNo");assert.equal(await p.locator("#confirmDialog").isVisible(),false);

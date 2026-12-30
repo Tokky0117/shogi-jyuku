@@ -66,7 +66,7 @@ test("reconnect, rebuild missing summary, transfer to isolated storage without o
   ]};
   await other.setInputFiles("#gameFile", {name:"bad.json", mimeType:"application/json",
     buffer:Buffer.from(JSON.stringify(invalid))});
-  await other.getByText("将棋塾の棋譜ファイルを確認してください").waitFor();
+  await other.getByText("昇龍の棋譜ファイルを確認してください").waitFor();
   await other.goto(base + "#page=archive");
   await other.reload();
   await other.waitForSelector("#games .history");
