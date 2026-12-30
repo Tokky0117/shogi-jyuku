@@ -20,7 +20,7 @@ export function flushDiagnostics() {
 }
 export function diagnosticText() {
   return JSON.stringify(
-    { app: "v0.9", userAgent: navigator.userAgent, events },
+    { app: "v0.10", userAgent: navigator.userAgent, events },
     null,
     2,
   );

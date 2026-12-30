@@ -1,3 +1,146 @@
+// app/judgment.js
+var spread = 2;
+var k = 600;
+var questionable = 5;
+var bad = 12;
+var near = 1;
+var gap = 5;
+var expected = (score) => 100 / (1 + Math.exp(-score / k));
+var mate = (r) => r?.unit === "mate" || r?.unit === "end";
+var validBookValue = (r) => r?.unit === "cp" && Number.isInteger(r.score) && Math.abs(r.score) < 3e4;
+var validBookSet = (s) => {
+  const lines2 = s?.lines || [];
+  return !!s?.book && !s.partial && lines2.length > 0 && validBookValue(s) && lines2.every((r) => validBookValue(r) && r.pv?.[0] && !r.bound) && new Set(lines2.map((r) => r.pv[0])).size === lines2.length && lines2[0].score === s.score && lines2[0].pv[0] === s.pv?.[0];
+};
+var complete = (r) => r?.score != null && Number.isFinite(r.score) && !r.bound && (r.unit === "cp" || mate(r) && r.score !== 0) && (!r.book || validBookValue(r));
+var settled = (r) => complete(r) && !r.inherited && (r.unit === "end" || validBookSet(r) || !r.book && !r.partial && r.stable && r.depth >= 12 && !!r.pv?.[0]);
+function positionValue(g, ply) {
+  const direct = g.scores[ply];
+  const row = direct?.preview || direct;
+  if (complete(row) && (!direct?.book || validBookSet(direct)))
+    return direct?.preview ? { ...row, partial: true } : row;
+  const inherited = g.inherited?.[ply];
+  return complete(inherited) ? { ...inherited, inherited: true } : void 0;
+}
+function reuseCandidateValue(g, ply) {
+  if (ply < 1 || ply > g.moves.length || complete(g.scores[ply]) && (!g.scores[ply].book || validBookSet(g.scores[ply]))) return false;
+  const before = g.scores[ply - 1];
+  if (!complete(before) || before?.unit === "end" || before.book && !validBookSet(before)) return false;
+  const row = (before.lines || [before]).find((r) => r.pv?.[0] === g.moves[ply - 1] && complete(r) && r.depth === before.depth);
+  if (!row) return false;
+  const inherited = {
+    unit: row.unit,
+    score: row.unit === "mate" ? Math.sign(row.score) : row.score,
+    depth: row.depth,
+    book: !!before.book,
+    stable: !!before.stable
+  };
+  g.inherited ??= {};
+  if (JSON.stringify(g.inherited[ply]) === JSON.stringify(inherited)) return false;
+  g.inherited[ply] = inherited;
+  return true;
+}
+function recapture(moves, p) {
+  if (p < 2) return false;
+  const previous = moves[p - 2], to = moves[p - 1].slice(2, 4);
+  if (previous[1] === "*" || previous.slice(2, 4) !== to) return false;
+  for (let j = p - 3; j >= 0; j--) {
+    if (moves[j].slice(2, 4) === to) return true;
+    if (moves[j].slice(0, 2) === to) return false;
+  }
+  return "acgi".includes(to[1]) || /^[28][bh]$/.test(to);
+}
+function judge(g, p) {
+  if (p < 1 || p > g.moves.length || p % 2 !== (g.side === "black" ? 1 : 0))
+    return;
+  const sign = g.side === "black" ? 1 : -1;
+  const move = g.moves[p - 1], before = g.scores[p - 1], after = positionValue(g, p);
+  const result = {
+    matched: before?.pv?.[0] === move,
+    pending: true,
+    label: ""
+  };
+  if (before?.partial || before?.book && !validBookSet(before)) return result;
+  if (!complete(before) || before.unit === "end") return result;
+  const lines2 = before.lines?.length ? before.lines : [before];
+  const same = lines2.find((r) => r.pv?.[0] === move);
+  const played = after?.unit === "end" ? after : same || after;
+  if (!complete(played)) return result;
+  const valid = lines2.every(
+    (r) => complete(r) && !r.bound && r.depth === before.depth && r.pv?.[0]
+  ) && new Set(lines2.map((r) => r.pv[0])).size === lines2.length;
+  const withinDepth = !!(before.book || after?.book || Math.abs(before.depth - after?.depth) <= 6);
+  const comparable = played === same || settled(after) && (after.unit === "end" || withinDepth);
+  let ready = valid && settled(before) && comparable;
+  const points = (r) => expected(sign * r.score);
+  let candidate = "";
+  if (mate(before) || mate(played)) {
+    const from = mate(before) ? Math.sign(sign * before.score) : 0;
+    const to = mate(played) ? Math.sign(sign * played.score) : 0;
+    if (from < to || mate(before) && !from || mate(played) && !to)
+      return result;
+    result.loss = from > to ? 100 : 0;
+    if (from > to) {
+      candidate = "\u60AA\u624B";
+      result.reason = to === -1 ? "\u8A70\u307F\u3092\u8A31\u3057\u305F" : "\u8A70\u307F\u3092\u9003\u3057\u305F";
+    }
+  } else {
+    const delta = result.loss = points(before) - points(played);
+    if (delta < -3) return result;
+    if (!same && valid && withinDepth && delta >= bad + 2 * spread + near && [before, after].every(
+      (r) => r && !r.inherited && (validBookSet(r) || r.scoreStable && !r.bound && r.depth >= 14 && r.pv?.[0])
+    ))
+      ready = true;
+    const second = lines2[1];
+    const lead = second?.unit === "cp" ? points(before) - points(second) : 0;
+    result.borderline = [questionable, bad].some((x) => Math.abs(x - delta) <= near) || !!second && Math.abs(lead - gap) <= near && delta <= near;
+    if (delta >= bad) candidate = "\u60AA\u624B";
+    else if (delta >= questionable) candidate = "\u7591\u554F\u624B";
+    else if (Math.abs(delta) <= near && second && lead >= gap && !recapture(g.moves, p))
+      candidate = "\u597D\u624B";
+  }
+  result.pending = !ready;
+  result.candidate = candidate;
+  if (ready) result.label = candidate;
+  return result;
+}
+var grade = (g, p) => judge(g, p)?.label || "";
+function mistakes(g) {
+  const points = [];
+  for (let p = 1; p <= g.moves.length; p++)
+    if (grade(g, p) === "\u60AA\u624B") points.push(p - 1);
+  return points;
+}
+
+// app/mentor.js
+function advice(g, ply, busy = false) {
+  if (busy) return "\u3057\u3070\u3057\u304A\u5F85\u3061\u3092";
+  const current = g.scores[ply];
+  if (current?.preview || !settled(current)) return "\u307E\u3060\u5224\u65AD\u306F\u4FDD\u7559\u3060\u306A\u3002";
+  if (current.unit === "end") return current.text || "\u7D42\u5C40\u3060\u306A\u3002";
+  const sign = g.side === "black" ? 1 : -1;
+  const mine = ply % 2 === 0 === (sign === 1);
+  const score = current.score * sign;
+  if (current.unit === "mate") {
+    if (mine && score > 0) return "\u8A70\u3093\u3067\u3044\u308B\u306A\u3002";
+    if (!mine && score < 0 && ply) return "\u8A70\u307F\u304C\u898B\u3048\u3066\u3044\u306A\u3044\u306E\u304B\uFF1F";
+    return score > 0 ? "\u3053\u3061\u3089\u306B\u8A70\u307F\u7B4B\u304C\u3042\u308B\u306A\u3002" : "\u76F8\u624B\u306B\u8A70\u307F\u7B4B\u304C\u3042\u308B\u306A\u3002";
+  }
+  if (!mine && ply > 0) {
+    const before = g.scores[ply - 1];
+    if (settled(before) && !before.preview && before.unit === "cp" && before.pv?.[0] === g.moves[ply - 1] && score - sign * before.score >= 100)
+      return "\u60AA\u304F\u306A\u3044\u624B\u3060\u306A\u3002";
+    const judgment = grade(g, ply);
+    if (judgment === "\u60AA\u624B") return "\u7518\u3048\u305F\u624B\u3060\u306A\u3002";
+    if (judgment === "\u7591\u554F\u624B") return "\u3044\u307E\u3044\u3061\u306A\u624B\u3060\u306A\u3002";
+  }
+  if (score >= 1e3) return "\u3053\u308C\u306F\u52DD\u3061\u5207\u3089\u306A\u3044\u3068\u3044\u3051\u306A\u3044\u306A\u3002";
+  if (score >= 300) return "\u307E\u3060\u6CB9\u65AD\u3067\u304D\u306A\u3044\u306A\u3002";
+  if (score <= -1e3) return "\u3053\u308C\u306F\u53B3\u3057\u3044\u306A\u3002";
+  if (score <= -300) return "\u72B6\u6CC1\u304C\u826F\u304F\u306A\u3044\u306A\u3002";
+  return "\u307E\u305A\u307E\u305A\u306E\u5C40\u9762\u3060\u306A";
+}
+
 // app/diagnostics.js
 var key = "jyuku:diagnostics";
 var events = [];
@@ -22,7 +165,7 @@ function flushDiagnostics() {
 }
 function diagnosticText() {
   return JSON.stringify(
-    { app: "v0.9", userAgent: navigator.userAgent, events },
+    { app: "v0.10", userAgent: navigator.userAgent, events },
     null,
     2
   );
@@ -60,16 +203,20 @@ function results(rows, months = 0, now = /* @__PURE__ */ new Date()) {
   const since = periodStart(months, now);
   const sorted = rows.filter((g) => g.startPly == null && g.finished <= +now).sort((a, b) => a.finished - b.finished || a.id.localeCompare(b.id));
   let rating = 1500, start2 = 1500;
-  const games = [];
+  const games = [], trend = [];
   for (const g of sorted) {
     const cpu2 = 1500 + 100 * (g.level - 3);
     const actual = g.result === "\u52DD\u3061" ? 1 : g.result === "\u8CA0\u3051" ? 0 : 0.5;
     rating += 32 * (actual - 1 / (1 + 10 ** ((cpu2 - rating) / 400)));
     if (g.finished < since) start2 = rating;
-    else games.push(g);
+    else {
+      games.push(g);
+      trend.push(Math.round(rating));
+    }
   }
   return {
     games,
+    trend: [Math.round(start2), ...trend],
     rating: Math.round(rating),
     change: Math.round(rating) - Math.round(start2),
     ...tally(games)
@@ -79,7 +226,7 @@ function lost500(before, after, ply) {
   return before != null && after != null && (before - after) * (ply % 2 ? 1 : -1) >= 500;
 }
 
-// ../shogi-jyuku/node_modules/tsshogi/dist/esm/helpers/time.mjs
+// node_modules/tsshogi/dist/esm/helpers/time.mjs
 function millisecondsToHHMMSS(ms) {
   return secondsToHHMMSS(Math.floor(ms / 1e3));
 }
@@ -98,7 +245,7 @@ function secondsToMSS(seconds) {
   return String(m).padStart(2, " ") + ":" + String(s).padStart(2, "0");
 }
 
-// ../shogi-jyuku/node_modules/tsshogi/dist/esm/errors.mjs
+// node_modules/tsshogi/dist/esm/errors.mjs
 var InvalidMoveError = class extends Error {
   data;
   constructor(data) {
@@ -116,7 +263,7 @@ var InvalidUSIError = class extends Error {
   }
 };
 
-// ../shogi-jyuku/node_modules/tsshogi/dist/esm/color.mjs
+// node_modules/tsshogi/dist/esm/color.mjs
 var Color;
 (function(Color2) {
   Color2["BLACK"] = "black";
@@ -135,7 +282,7 @@ function parseSFENColor(sfen) {
   return sfen === "b" ? Color.BLACK : Color.WHITE;
 }
 
-// ../shogi-jyuku/node_modules/tsshogi/dist/esm/piece.mjs
+// node_modules/tsshogi/dist/esm/piece.mjs
 var PieceType;
 (function(PieceType2) {
   PieceType2["PAWN"] = "pawn";
@@ -452,7 +599,7 @@ var Piece = class _Piece {
   }
 };
 
-// ../shogi-jyuku/node_modules/tsshogi/dist/esm/direction.mjs
+// node_modules/tsshogi/dist/esm/direction.mjs
 var Direction;
 (function(Direction2) {
   Direction2["UP"] = "up";
@@ -819,7 +966,7 @@ function directionToHDirection(direction) {
   }
 }
 
-// ../shogi-jyuku/node_modules/tsshogi/dist/esm/square.mjs
+// node_modules/tsshogi/dist/esm/square.mjs
 function usiFileToNumber(usi) {
   return usi >= "1" && usi <= "9" ? Number(usi) : null;
 }
@@ -980,7 +1127,7 @@ for (let index2 = 0; index2 < 81; index2 += 1) {
   Square.all.push(Square.newByIndex(index2));
 }
 
-// ../shogi-jyuku/node_modules/tsshogi/dist/esm/move.mjs
+// node_modules/tsshogi/dist/esm/move.mjs
 var Move = class _Move {
   from;
   to;
@@ -1092,7 +1239,7 @@ function areSameMoves(a, b) {
   return areSameSpecialMoves(a, b);
 }
 
-// ../shogi-jyuku/node_modules/tsshogi/dist/esm/board.mjs
+// node_modules/tsshogi/dist/esm/board.mjs
 function sfenCharToNumber(sfen) {
   switch (sfen) {
     case "1":
@@ -1356,7 +1503,7 @@ var Board = class _Board {
   }
 };
 
-// ../shogi-jyuku/node_modules/tsshogi/dist/esm/hand.mjs
+// node_modules/tsshogi/dist/esm/hand.mjs
 function buildSFEN(n, piece) {
   if (n === 0) {
     return "";
@@ -1538,7 +1685,7 @@ var Hand = class _Hand {
   }
 };
 
-// ../shogi-jyuku/node_modules/tsshogi/dist/esm/position.mjs
+// node_modules/tsshogi/dist/esm/position.mjs
 var InitialPositionType;
 (function(InitialPositionType2) {
   InitialPositionType2["STANDARD"] = "standard";
@@ -2183,7 +2330,7 @@ function judgeJishogiDeclaration(rule, position, color) {
   }
 }
 
-// ../shogi-jyuku/node_modules/tsshogi/dist/esm/text.mjs
+// node_modules/tsshogi/dist/esm/text.mjs
 var stringToPieceTypeMap = {
   \u738B: PieceType.KING,
   \u7389: PieceType.KING,
@@ -2389,7 +2536,7 @@ function formatMove(position, move, opt) {
   return ret;
 }
 
-// ../shogi-jyuku/node_modules/tsshogi/dist/esm/record.mjs
+// node_modules/tsshogi/dist/esm/record.mjs
 var usenHandTable = {
   [PieceType.PAWN]: 81 + 10,
   [PieceType.LANCE]: 81 + 11,
@@ -3576,7 +3723,7 @@ var Record = class _Record {
   }
 };
 
-// ../shogi-jyuku/node_modules/tsshogi/dist/esm/kakinoki.mjs
+// node_modules/tsshogi/dist/esm/kakinoki.mjs
 var KakinokiFormatType;
 (function(KakinokiFormatType2) {
   KakinokiFormatType2["KIF"] = "KIF";
@@ -3786,7 +3933,7 @@ var specialMoveToString = {
   [SpecialMoveType.TRY]: "\u30C8\u30E9\u30A4"
 };
 
-// ../shogi-jyuku/node_modules/tsshogi/dist/esm/csa.mjs
+// node_modules/tsshogi/dist/esm/csa.mjs
 var LineType2;
 (function(LineType3) {
   LineType3[LineType3["VERSION"] = 0] = "VERSION";
@@ -3920,7 +4067,7 @@ var sfenToPCommand = {
   [InitialPositionSFEN.HANDICAP_10PIECES]: ["PI82HI22KA41KI61KI31GI71GI21KE81KE11KY91KY", "-"]
 };
 
-// ../shogi-jyuku/node_modules/tsshogi/dist/esm/jkf.mjs
+// node_modules/tsshogi/dist/esm/jkf.mjs
 var JKFColor;
 (function(JKFColor2) {
   JKFColor2[JKFColor2["BLACK"] = 0] = "BLACK";
@@ -3962,7 +4109,7 @@ var JKFKind;
   JKFKind2["RY"] = "RY";
 })(JKFKind || (JKFKind = {}));
 
-// ../shogi-jyuku/node_modules/tsshogi/dist/esm/detect.mjs
+// node_modules/tsshogi/dist/esm/detect.mjs
 var RecordFormatType;
 (function(RecordFormatType2) {
   RecordFormatType2[RecordFormatType2["USI"] = 0] = "USI";
@@ -3973,120 +4120,6 @@ var RecordFormatType;
   RecordFormatType2[RecordFormatType2["JKF"] = 5] = "JKF";
   RecordFormatType2[RecordFormatType2["USEN"] = 6] = "USEN";
 })(RecordFormatType || (RecordFormatType = {}));
-
-// app/judgment.js
-var spread = 2;
-var k = 600;
-var questionable = 5;
-var bad = 12;
-var near = 1;
-var gap = 5;
-var expected = (score) => 100 / (1 + Math.exp(-score / k));
-var mate = (r) => r?.unit === "mate" || r?.unit === "end";
-var validBookValue = (r) => r?.unit === "cp" && Number.isInteger(r.score) && Math.abs(r.score) < 3e4;
-var validBookSet = (s) => {
-  const lines2 = s?.lines || [];
-  return !!s?.book && !s.partial && lines2.length > 0 && validBookValue(s) && lines2.every((r) => validBookValue(r) && r.pv?.[0] && !r.bound) && new Set(lines2.map((r) => r.pv[0])).size === lines2.length && lines2[0].score === s.score && lines2[0].pv[0] === s.pv?.[0];
-};
-var complete = (r) => r?.score != null && Number.isFinite(r.score) && !r.bound && (r.unit === "cp" || mate(r) && r.score !== 0) && (!r.book || validBookValue(r));
-var settled = (r) => complete(r) && !r.inherited && (r.unit === "end" || validBookSet(r) || !r.book && !r.partial && r.stable && r.depth >= 12 && !!r.pv?.[0]);
-function positionValue(g, ply) {
-  const direct = g.scores[ply];
-  const row = direct?.preview || direct;
-  if (complete(row) && (!direct?.book || validBookSet(direct)))
-    return direct?.preview ? { ...row, partial: true } : row;
-  const inherited = g.inherited?.[ply];
-  return complete(inherited) ? { ...inherited, inherited: true } : void 0;
-}
-function reuseCandidateValue(g, ply) {
-  if (ply < 1 || ply > g.moves.length || complete(g.scores[ply]) && (!g.scores[ply].book || validBookSet(g.scores[ply]))) return false;
-  const before = g.scores[ply - 1];
-  if (!complete(before) || before?.unit === "end" || before.book && !validBookSet(before)) return false;
-  const row = (before.lines || [before]).find((r) => r.pv?.[0] === g.moves[ply - 1] && complete(r) && r.depth === before.depth);
-  if (!row) return false;
-  const inherited = {
-    unit: row.unit,
-    score: row.unit === "mate" ? Math.sign(row.score) : row.score,
-    depth: row.depth,
-    book: !!before.book,
-    stable: !!before.stable
-  };
-  g.inherited ??= {};
-  if (JSON.stringify(g.inherited[ply]) === JSON.stringify(inherited)) return false;
-  g.inherited[ply] = inherited;
-  return true;
-}
-function recapture(moves, p) {
-  if (p < 2) return false;
-  const previous = moves[p - 2], to = moves[p - 1].slice(2, 4);
-  if (previous[1] === "*" || previous.slice(2, 4) !== to) return false;
-  for (let j = p - 3; j >= 0; j--) {
-    if (moves[j].slice(2, 4) === to) return true;
-    if (moves[j].slice(0, 2) === to) return false;
-  }
-  return "acgi".includes(to[1]) || /^[28][bh]$/.test(to);
-}
-function judge(g, p) {
-  if (p < 1 || p > g.moves.length || p % 2 !== (g.side === "black" ? 1 : 0))
-    return;
-  const sign = g.side === "black" ? 1 : -1;
-  const move = g.moves[p - 1], before = g.scores[p - 1], after = positionValue(g, p);
-  const result = {
-    matched: before?.pv?.[0] === move,
-    pending: true,
-    label: ""
-  };
-  if (before?.partial || before?.book && !validBookSet(before)) return result;
-  if (!complete(before) || before.unit === "end") return result;
-  const lines2 = before.lines?.length ? before.lines : [before];
-  const same = lines2.find((r) => r.pv?.[0] === move);
-  const played = after?.unit === "end" ? after : same || after;
-  if (!complete(played)) return result;
-  const valid = lines2.every(
-    (r) => complete(r) && !r.bound && r.depth === before.depth && r.pv?.[0]
-  ) && new Set(lines2.map((r) => r.pv[0])).size === lines2.length;
-  const withinDepth = !!(before.book || after?.book || Math.abs(before.depth - after?.depth) <= 6);
-  const comparable = played === same || settled(after) && (after.unit === "end" || withinDepth);
-  let ready = valid && settled(before) && comparable;
-  const points = (r) => expected(sign * r.score);
-  let candidate = "";
-  if (mate(before) || mate(played)) {
-    const from = mate(before) ? Math.sign(sign * before.score) : 0;
-    const to = mate(played) ? Math.sign(sign * played.score) : 0;
-    if (from < to || mate(before) && !from || mate(played) && !to)
-      return result;
-    result.loss = from > to ? 100 : 0;
-    if (from > to) {
-      candidate = "\u60AA\u624B";
-      result.reason = to === -1 ? "\u8A70\u307F\u3092\u8A31\u3057\u305F" : "\u8A70\u307F\u3092\u9003\u3057\u305F";
-    }
-  } else {
-    const delta = result.loss = points(before) - points(played);
-    if (delta < -3) return result;
-    if (!same && valid && withinDepth && delta >= bad + 2 * spread + near && [before, after].every(
-      (r) => r && !r.inherited && (validBookSet(r) || r.scoreStable && !r.bound && r.depth >= 14 && r.pv?.[0])
-    ))
-      ready = true;
-    const second = lines2[1];
-    const lead = second?.unit === "cp" ? points(before) - points(second) : 0;
-    result.borderline = [questionable, bad].some((x) => Math.abs(x - delta) <= near) || !!second && Math.abs(lead - gap) <= near && delta <= near;
-    if (delta >= bad) candidate = "\u60AA\u624B";
-    else if (delta >= questionable) candidate = "\u7591\u554F\u624B";
-    else if (Math.abs(delta) <= near && second && lead >= gap && !recapture(g.moves, p))
-      candidate = "\u597D\u624B";
-  }
-  result.pending = !ready;
-  result.candidate = candidate;
-  if (ready) result.label = candidate;
-  return result;
-}
-var grade = (g, p) => judge(g, p)?.label || "";
-function mistakes(g) {
-  const points = [];
-  for (let p = 1; p <= g.moves.length; p++)
-    if (grade(g, p) === "\u60AA\u624B") points.push(p - 1);
-  return points;
-}
 
 // app/codec.js
 var drops = "PLNSGBR";
@@ -5775,6 +5808,17 @@ function animate(target, id, rank) {
 }
 
 // app/main.js
+function pressed(el, on) {
+  el.setAttribute("aria-pressed", String(!!on));
+}
+function selectOne(buttons, selected) {
+  for (const b of buttons) pressed(b, b === selected);
+}
+function toggleMark(g, ply) {
+  const has = g.marks.includes(ply);
+  g.marks = has ? g.marks.filter((p) => p !== ply) : [...g.marks, ply].sort((a, b) => a - b);
+  return !has;
+}
 var strategyName = (id) => strategies[id] || (id === "none" ? "\u5B9A\u8DE1\u306A\u3057" : "\u304A\u307E\u304B\u305B");
 var $ = (id) => document.getElementById(id);
 var node = (tag, text = "", cls = "") => {
@@ -5832,7 +5876,7 @@ var outcomePending = false;
 var normalCpuMs = 9800;
 var hardCpuMs = 2e4;
 logEvent("startup", {
-  version: "0.9",
+  version: "0.10",
   isolated: globalThis.crossOriginIsolated,
   navigation: performance.getEntriesByType("navigation")[0]?.type
 });
@@ -6143,6 +6187,7 @@ async function routePage() {
 async function setup(token) {
   change("setup");
   const existing = restore(), saved = existing && !existing.result;
+  $("setupAdvice").textContent = saved ? "\u4E2D\u65AD\u3057\u305F\u5BFE\u5C40\u3092\u518D\u958B\u3057\u3088\u3046\u3002" : "\u8EAB\u306E\u7A0B\u306B\u3042\u3063\u305F\u76F8\u624B\u3092\u9078\u3073\u306A\u3055\u3044\u3002";
   $("config").hidden = !!saved;
   $("resumeInfo").hidden = !saved;
   $("start").textContent = saved ? "\u5BFE\u5C40\u3092\u518D\u958B" : "\u5BFE\u5C40\u958B\u59CB";
@@ -6194,21 +6239,16 @@ function showRival(id) {
       })
     );
   }
-  [...roster.children].forEach(
-    (b, i) => b.setAttribute("aria-pressed", i === rival)
-  );
+  selectOne(roster.children, roster.children[rival]);
 }
 var rivalsForLevel = (rank) => rivals;
 function orient(color) {
   side = color;
-  for (const c of ["black", "random", "white"])
-    $(c).setAttribute("aria-pressed", c === side);
+  selectOne(document.querySelectorAll(".switch button"), $(side));
 }
 function chooseLevel(rank) {
   $("level").value = String(rank);
-  [...$("levelWheel").children].forEach(
-    (b, i) => b.setAttribute("aria-pressed", i === rank)
-  );
+  selectOne($("levelWheel").children, $("levelWheel").children[rank]);
   showRival(rival);
 }
 function centerLevel(rank) {
@@ -6220,6 +6260,7 @@ function centerLevel(rank) {
   );
   wheel.scrollLeft += b.getBoundingClientRect().left + b.offsetWidth / 2 - wheel.getBoundingClientRect().left - wheel.clientWidth / 2;
   chooseLevel(rank);
+  scaleWheel();
 }
 async function start() {
   navigator.storage?.persist?.().catch(() => {
@@ -6643,10 +6684,8 @@ function launch(startPly) {
 }
 function mark() {
   if (!ongoing()) return;
-  if (!game.marks.includes(index)) {
-    game.marks.push(index);
-    if (save() !== false) analyst.schedule();
-  }
+  toggleMark(game, index);
+  if (save() !== false) analyst.schedule();
   renderLive();
 }
 function format(row) {
@@ -6734,7 +6773,7 @@ function renderLive() {
   score.classList.toggle("compact", score.textContent.length > 14);
   const flag = game.marks.includes(index);
   $("mark").ariaLabel = flag ? "\u8981\u691C\u8A0E\u306B\u8A18\u9332\u6E08\u307F" : "\u8981\u691C\u8A0E";
-  $("mark").setAttribute("aria-pressed", flag);
+  pressed($("mark"), flag);
 }
 function render() {
   drawBoard();
@@ -6745,7 +6784,7 @@ function openReview(data, ply) {
   game = data;
   change("review");
   $("result").textContent = game.result;
-  $("flipBoard").setAttribute("aria-pressed", false);
+  pressed($("flipBoard"), false);
   game.marks.sort((a, b) => a - b);
   $("oppText").textContent = about(game);
   dress($("still"), game.rival, game.level);
@@ -6805,7 +6844,7 @@ function scheduleWheel() {
 $("moves").onscroll = scheduleWheel;
 $("flipBoard").onclick = () => {
   flipped = !flipped;
-  $("flipBoard").setAttribute("aria-pressed", flipped);
+  pressed($("flipBoard"), flipped);
   drawBoard();
 };
 function seek(ply, center = true) {
@@ -6943,10 +6982,11 @@ function renderInfo() {
   const shown = variation?.row || positionScore;
   $("scoreTitle").textContent = variation ? "\u5019\u88DC\uFF08\u5148\u624B\u57FA\u6E96\uFF09" : "\u5148\u624B\u306E\u8A55\u4FA1\u5024";
   $("score").textContent = bookStar() + format(shown);
+  $("reviewAdvice").textContent = variation ? "\u8AAD\u307F\u7B4B\u3092\u4E00\u624B\u305A\u3064\u78BA\u304B\u3081\u3088\u3046\u3002" : advice(game, index, busy);
   $("comment").textContent = grade(game, index);
   $("pins").hidden = !game.marks.length;
   $("pins").textContent = "\u4ED8\u7B8B\u3078";
-  $("savePoint").setAttribute("aria-pressed", game.marks.includes(index));
+  pressed($("savePoint"), game.marks.includes(index));
   $("savePoint").lastElementChild.textContent = game.marks.includes(index) ? "\u4FDD\u5B58\u6E08\u307F" : "\u5C40\u9762\u4FDD\u5B58";
   $("savePoint").disabled = !!variation;
   $("practice").disabled = !variation && positionScore?.unit === "end";
@@ -6970,6 +7010,7 @@ function renderInfo() {
   if (lines2.dataset.key === key3) return;
   lines2.dataset.key = key3;
   lines2.replaceChildren();
+  const scroll = variation ? continuation.scrollLeft : 0;
   continuation.replaceChildren();
   const selected = Math.max(
     0,
@@ -6999,9 +7040,9 @@ function renderInfo() {
       selectedMove = moves[0];
       renderInfo();
     });
-    b.setAttribute("aria-pressed", i === selected);
+    pressed(b, i === selected);
     b.append(
-      node("strong", texts[0]),
+      node("strong", texts[0], texts[0].length > 7 ? "longMove" : ""),
       node(
         "span",
         row.unit === "mate" ? row.score > 0 ? "\u5148\u8A70" : "\u5F8C\u8A70" : format(row),
@@ -7022,16 +7063,18 @@ function renderInfo() {
           "aria-pressed",
           !!variation && variation.step === k2 + 1
         );
-        cell.append(
-          node("span", text.slice(0, 3)),
-          node("span", text.slice(3))
-        );
-        if (text.length > 6)
-          cell.lastChild.style.transform = "scaleX(" + 3 / (text.length - 3) + ")";
+        cell.textContent = text;
         continuation.append(cell);
       });
     }
   });
+  continuation.scrollLeft = scroll;
+  const active = continuation.querySelector('[aria-pressed="true"]');
+  if (active) {
+    const a = active.getBoundingClientRect(), c = continuation.getBoundingClientRect();
+    if (a.right > c.right || a.left < c.left)
+      continuation.scrollLeft += a.left - c.left;
+  }
   if (!lines2.children.length)
     lines2.append(node("span", busy ? "\u89E3\u6790\u4E2D\u2026" : "\u5019\u88DC\u624B\u306A\u3057", "noLines"));
 }
@@ -7050,16 +7093,18 @@ function step(delta) {
 }
 function renderArchive() {
   const stats = route.get("tab") === "stats";
-  $("historyTab").setAttribute("aria-pressed", !stats);
-  $("statsTab").setAttribute("aria-pressed", stats);
+  selectOne(
+    [$("historyTab"), $("statsTab")],
+    stats ? $("statsTab") : $("historyTab")
+  );
   $("stats").hidden = !stats;
   for (const el of [$("filters"), $("games"), document.querySelector(".pager")])
     el.hidden = stats;
   $("heading").textContent = "\u89E3\u6790";
+  $("archiveAdvice").textContent = stats ? "\u76F8\u624B\u3054\u3068\u306E\u6210\u7E3E\u3092\u898B\u3066\u307F\u3088\u3046\u3002" : "\u6307\u5357\u3057\u3066\u307B\u3057\u3044\u5BFE\u5C40\u306F\u3069\u308C\u304B\u306A\uFF1F";
   if (stats) return renderStats();
   const tab = route.get("tab") === "strategy", book = tab ? route.get("book") : null;
-  $("all").setAttribute("aria-pressed", !tab);
-  $("filter").setAttribute("aria-pressed", tab);
+  selectOne([$("all"), $("filter")], tab ? $("filter") : $("all"));
   $("heading").textContent = book ? strategyName(book) : "\u89E3\u6790";
   const filter = tab && !book;
   const pageSize = Math.max(
@@ -7107,7 +7152,10 @@ function renderArchive() {
         label(g.side) + (g.startPly != null ? "\u3000\u9014\u4E2D\u5C40\u9762\u304B\u3089\uFF08" + g.startPly + "\u624B\u76EE\uFF09" : book ? "" : "\u3000" + strategyName(g.book))
       )
     );
+    const face2 = node("div", "", "miniPortrait");
+    dress(face2, g.rival, g.level);
     b.append(
+      face2,
       node("span", date),
       description,
       node("span", g.length + "\u624B"),
@@ -7135,13 +7183,14 @@ function renderStats() {
       "",
       () => navigate("archive", { tab: "stats", months: m })
     );
-    b.setAttribute("aria-pressed", months === m);
     periods.append(b);
+    if (months === m) b.dataset.current = "yes";
   }
-  const { games, rating, change: change2, rate, wins, losses, draws } = results(
+  const { games, rating, change: change2, rate, wins, losses, draws, trend } = results(
     currentGames,
     months
   );
+  selectOne(periods.children, periods.querySelector("[data-current]"));
   panel.replaceChildren(periods);
   const hero = node("div", "", "rating");
   const left = node("div"), right = node("div");
@@ -7170,6 +7219,32 @@ function renderStats() {
   panel.append(hero, info);
   if (!games.length)
     return panel.append(node("p", "\u3053\u306E\u671F\u9593\u306E\u901A\u5E38\u5BFE\u5C40\u306F\u3042\u308A\u307E\u305B\u3093", "empty"));
+  const chart = node("canvas", "", "ratingChart");
+  chart.width = 720;
+  chart.height = 180;
+  chart.setAttribute("role", "img");
+  chart.ariaLabel = "\u30EC\u30FC\u30C8\u63A8\u79FB " + trend[0] + "\u304B\u3089" + rating;
+  const ctx = chart.getContext("2d"), lo = Math.floor(Math.min(...trend) / 20) * 20 - 10, hi = Math.ceil(Math.max(...trend) / 20) * 20 + 10;
+  ctx.font = "20px system-ui";
+  ctx.fillStyle = "#f5e1b6";
+  ctx.textBaseline = "middle";
+  for (let i = 0; i <= 2; i++) {
+    const y = 14 + i * 76;
+    ctx.fillText(Math.round(hi - (hi - lo) * i / 2), 0, y);
+    ctx.fillRect(64, y, 650, 1);
+  }
+  ctx.strokeStyle = "#ffd06c";
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  trend.forEach(
+    (v, i) => ctx.lineTo(
+      68 + 640 * i / (trend.length - 1),
+      14 + 152 * (hi - v) / (hi - lo)
+    )
+  );
+  ctx.stroke();
+  const groups = node("nav", "", "periods");
+  panel.append(chart, groups);
   function breakdown(title, items) {
     const table = node("table");
     table.append(node("caption", title));
@@ -7180,6 +7255,14 @@ function renderStats() {
         tr.append(node(i ? "td" : "th", text));
       table.append(tr);
     }
+    table.hidden = groups.children.length > 0;
+    const pick = button(title, "", () => {
+      selectOne(groups.children, pick);
+      for (const t of panel.querySelectorAll("table")) t.hidden = t !== table;
+      $("archiveAdvice").textContent = title === "\u76F8\u624B\u5225" ? "\u76F8\u624B\u3054\u3068\u306E\u6210\u7E3E\u3092\u898B\u3066\u307F\u3088\u3046\u3002" : title + "\u306E\u6210\u7E3E\u3092\u898B\u3066\u307F\u3088\u3046\u3002";
+    });
+    pressed(pick, !table.hidden);
+    groups.append(pick);
     panel.append(table);
   }
   const opponents = rivals.map(([name], i) => [
@@ -7188,9 +7271,9 @@ function renderStats() {
   ]);
   if (games.some((g) => g.rival == null))
     opponents.push(["\u65E7CPU", games.filter((g) => g.rival == null)]);
-  breakdown("\u5BFE\u6226\u76F8\u624B\u5225", opponents);
+  breakdown("\u76F8\u624B\u5225", opponents);
   breakdown(
-    "\u624B\u756A\u5225",
+    "\u5148\u5F8C\u5225",
     ["black", "white"].map((c) => [
       label(c),
       games.filter((g) => g.side === c)
@@ -7209,8 +7292,10 @@ $("marksTab").onclick = () => navigate("tasks", { tab: "marks" });
 $("taskBack").onclick = () => navigate("tasks", taskParams(), true);
 async function showHomework(games, token) {
   const marks = taskParams().tab === "marks";
-  $("marksTab").setAttribute("aria-pressed", marks);
-  $("errorsTab").setAttribute("aria-pressed", !marks);
+  selectOne(
+    [$("errorsTab"), $("marksTab")],
+    marks ? $("marksTab") : $("errorsTab")
+  );
   change("homework");
   const list2 = $("exercises");
   list2.replaceChildren(node("div", "\u8AAD\u307F\u8FBC\u307F\u4E2D\u2026", "empty"));
@@ -7227,7 +7312,13 @@ async function showHomework(games, token) {
       if (wanted.has(ply)) {
         const key3 = p.getSFEN(1);
         if ((marks || !seen.has(key3)) && hasMove(p)) {
-          entries.push({ g, id: g.id, ply, color: p.color });
+          entries.push({
+            g,
+            id: g.id,
+            ply,
+            color: p.color,
+            board: key3.split(" ")[0]
+          });
           seen.add(key3);
         }
       }
@@ -7240,7 +7331,7 @@ async function showHomework(games, token) {
   );
   if (i >= 0) return nextTask(i, true);
   list2.replaceChildren(
-    ...entries.map(({ g, ply, color }, i2) => {
+    ...entries.map(({ g, ply, color, board }, i2) => {
       const b = button("", "history", () => nextTask(i2));
       const portrait = node("div", "", "miniPortrait");
       dress(portrait, g.rival, g.level);
@@ -7252,7 +7343,18 @@ async function showHomework(games, token) {
           new Date(g.finished).toLocaleDateString("ja-JP") + "\u3000" + strategyName(g.book)
         )
       );
+      const mini = node("div", "", "miniBoard");
+      mini.ariaHidden = "true";
+      for (const piece of board.replace(/[+/]/g, "").replace(/[1-9]/g, (n) => " ".repeat(+n)))
+        mini.append(
+          node(
+            "i",
+            "",
+            piece === " " ? "" : piece === piece.toLowerCase() ? "enemy" : "own"
+          )
+        );
       b.append(
+        mini,
         portrait,
         description,
         node("span", ply + "\u624B\u76EE\u3000" + label(color)),
@@ -7296,6 +7398,7 @@ async function nextTask(i, replace = false) {
   options = [];
   change("tasks");
   drawBoard();
+  $("taskAdvice").textContent = "\u6B21\u306E\u4E00\u624B\u3092\u6307\u3057\u3066\u307F\u306A\u3055\u3044\u3002";
   $("taskSide").textContent = label(task.side);
   $("taskTop").querySelector("h2").textContent = "\u6B21\u306E\u4E00\u624B";
   $("response").textContent = (taskParams().tab === "marks" ? "\u4ED8\u7B8B\u5C40\u9762" : "\u60AA\u624B\u5C40\u9762") + "\u3000" + index + "\u624B\u76EE";
@@ -7326,8 +7429,7 @@ function answer(move) {
       const item = button("", "comparison", () => {
         record = buildRecord(game, index);
         if (title(usi) !== "\u2014") record.append(base.createMoveByUSI(usi));
-        for (const el of result.children)
-          el.setAttribute("aria-pressed", el === item);
+        selectOne(result.children, item);
         drawBoard();
       });
       item.disabled = title(usi) === "\u2014";
@@ -7348,6 +7450,7 @@ function answer(move) {
     drawBoard();
   }
   $("taskTop").querySelector("h2").textContent = "\u89E3\u7B54";
+  $("taskAdvice").textContent = "\u5B9F\u6226\u3068\u63A8\u5968\u624B\u3092\u6BD4\u3079\u3066\u307F\u3088\u3046\u3002";
   $("solution").textContent = "\u68CB\u8B5C\u3067\u78BA\u8A8D";
   reveal();
   if (!game.scores[index]?.pv?.length) {
@@ -7437,11 +7540,7 @@ $("return").onclick = () => {
 $("pins").onclick = () => seek(game.marks.find((i) => i > index) ?? game.marks[0]);
 $("savePoint").onclick = () => {
   if (variation) return;
-  if (game.marks.includes(index))
-    game.marks = game.marks.filter((p) => p !== index);
-  else game.marks.push(index);
-  game.marks.sort((a, b2) => a - b2);
-  const b = $("moves").children[index], marked = game.marks.includes(index);
+  const marked = toggleMark(game, index), b = $("moves").children[index];
   b.classList.toggle("marked", marked);
   b.ariaLabel = b.textContent + (marked ? " \u8981\u691C\u8A0E" : "");
   save();
@@ -7452,20 +7551,26 @@ $("white").onclick = () => orient("white");
 $("random").onclick = () => orient("random");
 levels.forEach((text, i) => {
   $("level").add(new Option(text, String(i)));
-  $("levelWheel").append(button(text, "levelOption", () => centerLevel(i)));
+  const option = button("", "levelOption", () => centerLevel(i));
+  option.append(node("span", text));
+  $("levelWheel").append(option);
 });
-$("levelWheel").onscroll = () => {
+function scaleWheel() {
   const wheel = $("levelWheel"), midpoint = wheel.getBoundingClientRect().left + wheel.clientWidth / 2;
   let best = 0, distance = Infinity;
   [...wheel.children].forEach((b, i) => {
     const r = b.getBoundingClientRect(), d = Math.abs(r.left + r.width / 2 - midpoint);
+    const weight = Math.max(0, 1 - d / (b.offsetWidth * 2.65));
+    b.style.opacity = String(0.36 + 0.64 * weight);
+    b.firstElementChild.style.transform = "scale(" + (0.62 + 0.38 * weight) + ")";
     if (d < distance) {
       distance = d;
       best = i;
     }
   });
-  if (+$("level").value !== best) chooseLevel(best);
-};
+  if (wheel.clientWidth && +$("level").value !== best) chooseLevel(best);
+}
+$("levelWheel").onscroll = scaleWheel;
 try {
   $("effects").checked = localStorage.getItem("jyuku:effects") !== "off";
 } catch {
@@ -7630,7 +7735,7 @@ $("gameFile").onchange = async (event) => {
       throw Error();
     data.games.forEach(validateGame);
   } catch {
-    return notice("\u5C06\u68CB\u587E\u306E\u68CB\u8B5C\u30D5\u30A1\u30A4\u30EB\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044");
+    return notice("\u6607\u9F8D\u306E\u68CB\u8B5C\u30D5\u30A1\u30A4\u30EB\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044");
   }
   try {
     const count = await mergeGames(data.games);

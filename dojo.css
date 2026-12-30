@@ -1,0 +1,633 @@
+/* Dojo theme. Board geometry and material palettes stay in style.css. */
+body:has(#app):not([data-view="live"]) {
+  background:
+    linear-gradient(#130a06a8, #150b06cf 68%, #29140888),
+    url(dojo.webp) center/cover;
+}
+#app .panel,
+#app #title {
+  background: transparent;
+  box-shadow: none;
+  color: #fff4d9;
+  --ink: #fff4d9;
+  --accent: #ffdc94;
+  --muted: #f2dfbb;
+  --line: #b98c5177;
+  text-shadow: 0 1px 3px black;
+}
+.panel header {
+  border-bottom: 1px solid var(--line);
+}
+.panel header h2,
+#title h1,
+#setup #rivalName,
+dialog h2 {
+  color: #ffe09a;
+  font-family: var(--serif);
+  text-shadow: 0 2px 4px #180a03;
+}
+#appVersion {
+  background: #21150edd;
+}
+#app #title h1 {
+  font-size: min(10cqh, 19cqw);
+  color: #ffe09a;
+}
+dialog {
+  background: linear-gradient(140deg, #39251c, #170f0c);
+  border: 2px solid #d4a867;
+  color: #fff2d3;
+}
+dialog .dialogError {
+  color: #ffc0a8;
+}
+:is(#app, dialog)
+  :is(
+    header > button,
+    #title button,
+    .preferences button,
+    .switch button,
+    .periods button,
+    .pager button,
+    #start,
+    #rail > button,
+    #pins,
+    #return,
+    #chartActions button,
+    #taskPanel button,
+    #suspend,
+    #resign,
+    dialog button,
+    #filters button
+  ) {
+  --face: linear-gradient(#47352a, #201814 63%, #332117);
+  position: relative;
+  isolation: isolate;
+  clip-path: polygon(
+    0 7px,
+    7px 0,
+    calc(100% - 7px) 0,
+    100% 7px,
+    100% calc(100% - 7px),
+    calc(100% - 7px) 100%,
+    7px 100%,
+    0 calc(100% - 7px)
+  );
+  background: linear-gradient(155deg, #b57c38, #ffdf92, #97703b, #ffd891);
+  color: #fff1cb;
+  border: none;
+  border-radius: 0;
+  text-align: center;
+  font-family: var(--serif);
+  font-weight: 600;
+}
+:is(#app, dialog)
+  :is(
+    header > button,
+    #title button,
+    .preferences button,
+    .switch button,
+    .periods button,
+    .pager button,
+    #start,
+    #rail > button,
+    #pins,
+    #return,
+    #chartActions button,
+    #taskPanel button,
+    #suspend,
+    #resign,
+    dialog button,
+    #filters button
+  )::before {
+  content: "";
+  position: absolute;
+  inset: 1px;
+  clip-path: inherit;
+  z-index: -1;
+  background: var(--face);
+}
+:is(#app, dialog) :is(button.primary, #resign) {
+  --face: linear-gradient(#b64932, #76161a 65%, #932e20) !important;
+  color: #ffefbf;
+}
+#app :is(.switch, .periods, #filters) button {
+  --face: linear-gradient(#484340, #262523);
+}
+#app
+  :is(.switch, .periods, #filters, #rail, #chartActions, #taskPanel)
+  button[aria-pressed="true"],
+#app #mark[aria-pressed="true"] {
+  --face: linear-gradient(#ffedab, #e5a441);
+  color: #2f180b;
+}
+#app #mark[aria-pressed="true"] {
+  background: var(--face);
+}
+#app button:focus-visible,
+dialog button:focus-visible {
+  filter: brightness(1.4);
+  text-decoration: underline;
+}
+#app button:active:not(:disabled) {
+  filter: brightness(1.3);
+}
+#app header > button {
+  height: 78%;
+  font-size: clamp(12px, 3.5cqw, 16px);
+  max-width: 120px;
+}
+#app .tabs:not(#filters) button {
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: #ebd8b4;
+  font: 600 clamp(15px, 4.4cqw, 20px) var(--serif);
+  border-bottom: 1px solid var(--line);
+}
+#app .tabs:not(#filters) button[aria-pressed="true"] {
+  color: #ffdb82;
+  background: linear-gradient(transparent, #bc751e44);
+  border-bottom: 2px solid #ffc75e;
+}
+.mentor {
+  display: flex;
+  align-items: center;
+  flex: none;
+  height: 19cqh;
+  gap: 1%;
+  text-shadow: none;
+}
+.mentor::before {
+  content: "";
+  width: 37%;
+  height: 100%;
+  background: url(master.webp) 64% bottom/auto 100% no-repeat;
+}
+.mentor > span {
+  position: relative;
+  flex: 1;
+  background: linear-gradient(120deg, #fff9ed, #f4e4c5);
+  border: 1px solid #af7a39;
+  box-shadow: 0 2px 5px #15090570;
+  color: #371d10;
+  padding: 0.8em;
+  border-radius: 12px;
+  font: 600 clamp(14px, 4cqw, 18px)/1.55 var(--serif);
+}
+.mentor > span::before {
+  content: "";
+  position: absolute;
+  top: 45%;
+  left: -12px;
+  border: 7px solid transparent;
+  border-right: 12px solid #fcf4df;
+  border-left: 0;
+}
+#app :is(#setup, #archive, #homework) {
+  padding-bottom: 0;
+}
+#setup #config {
+  gap: 3px;
+}
+#setup .divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: center;
+  font: 600 clamp(13px, 2.2cqh, 18px)/1.2 var(--serif);
+  color: #ffdc94;
+  margin: 0;
+}
+.divider:before,
+.divider:after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, #cca665);
+}
+.divider:after {
+  transform: rotate(180deg);
+}
+#setup .strengthField {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+#levelWheel button.levelOption,
+#levelWheel button.levelOption[aria-pressed="true"] {
+  border: none;
+  background: none;
+  box-shadow: none;
+  color: #ffecba;
+  font: 600 clamp(18px, 3.5cqh, 26px) var(--serif);
+  height: 5.3cqh;
+  padding: 0;
+  white-space: nowrap;
+}
+.levelOption span {
+  display: inline-block;
+}
+#setup #roster button.rivalIcon {
+  width: min(100%, 12cqh, 120px);
+  background: none;
+  border: 0;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+  box-shadow: none;
+}
+#setup #roster button.rivalIcon[aria-pressed="true"] {
+  border-color: #ffcf65;
+  background: radial-gradient(ellipse at bottom, #ffc34185, transparent 72%);
+}
+#setup .identity {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  line-height: 1.25;
+}
+#setup .identity span {
+  color: #ffebc5;
+  font-size: clamp(12px, 2cqh, 16px);
+}
+#setup .field {
+  display: block;
+}
+#setup .switch {
+  width: 100%;
+  margin-top: 5px;
+  gap: 5px;
+}
+#setup .switch button,
+#setup #start {
+  height: clamp(34px, 6cqh, 52px);
+}
+#setup .switch i {
+  display: inline-grid;
+  vertical-align: middle;
+  place-items: center;
+  width: 1.1em;
+  height: 1.25em;
+  margin-right: 0.25em;
+  background: #ffe3ad;
+  color: #39200e;
+  font: 700 1em system-ui;
+  clip-path: polygon(50% 0, 87% 14%, 100% 100%, 0 100%, 13% 14%);
+}
+#setup .switch [aria-pressed="true"] i {
+  background: #3f2518;
+  color: #ffe2a4;
+}
+#setup #white i,
+.miniBoard .enemy {
+  transform: rotate(180deg);
+}
+#games,
+#exercises,
+#stats {
+  flex: 1;
+}
+#app .history {
+  color: #ffecc8;
+  background: #160d0799;
+  border-bottom-color: #b58b56;
+}
+#app .history .miniPortrait {
+  background: none;
+  width: 11%;
+  flex: none;
+}
+#games .history span:nth-child(2) {
+  flex: none;
+  font-size: 0.85em;
+}
+#games .history span:nth-child(3) {
+  flex: 1;
+}
+#stats .rating,
+#stats table,
+#stats details,
+.ratingChart {
+  background: #190f09aa;
+  color: #ffe8be;
+}
+#stats caption {
+  display: none;
+}
+.ratingChart {
+  width: 100%;
+  display: block;
+}
+.miniBoard {
+  display: grid;
+  grid-template-columns: repeat(9, 1fr);
+  grid-template-rows: repeat(9, 1fr);
+  width: min(18cqw, 65px);
+  aspect-ratio: 1;
+  background: #edc07c;
+  flex: none;
+}
+.miniBoard i {
+  border: 0 solid #8e5a29;
+  border-width: 0 0.5px 0.5px 0;
+}
+.miniBoard i[class]:not([class=""]):before {
+  content: "";
+  display: block;
+  width: 84%;
+  height: 95%;
+  margin: auto;
+  background: #402215;
+  clip-path: polygon(50% 0, 88% 17%, 100% 100%, 0 100%, 12% 17%);
+}
+.miniBoard .enemy:before {
+  background: #922a19 !important;
+}
+body:is([data-view="review"], [data-view="tasks"]) #app #table {
+  background: #21150de6;
+  color: #fff0cd;
+}
+#table :is(#taskTop, #reviewTop, .handRow) strong,
+#table #taskSide,
+#table #comment,
+#moves .move {
+  color: #ffedc7;
+}
+#moves .move.chosen {
+  background: #efc372;
+  color: #311e0e;
+}
+body:not([data-view="live"]) #controls {
+  background: #fff6e3;
+  color: #402619;
+}
+#app #reviewPanel {
+  grid-template-rows: auto 22px minmax(0, 1fr) auto auto;
+  gap: clamp(3px, 0.6cqh, 7px);
+  padding: 3px 5px;
+}
+#table .mentor {
+  height: clamp(34px, 5.8cqh, 52px);
+  justify-content: center;
+}
+#table .mentor::before {
+  width: 40px;
+  background-position: 68% top;
+  background-size: auto 205%;
+}
+#table .mentor span {
+  flex: 0 1 auto;
+  padding: 0.35em 0.85em;
+  font-size: clamp(12px, 3.5cqw, 16px);
+  box-shadow: none;
+}
+.measure {
+  white-space: nowrap;
+}
+#app #pins {
+  padding: 0 6px;
+}
+.pvStrip {
+  display: grid;
+  grid-template-columns: 1fr 6fr;
+  align-items: stretch;
+  gap: 4px;
+  min-width: 0;
+}
+.pvStrip > span {
+  align-self: center;
+  text-align: center;
+  font-size: clamp(12px, 3.5cqw, 16px);
+}
+#continuation {
+  display: flex;
+  overflow-x: auto;
+  touch-action: pan-x;
+  scrollbar-width: thin;
+}
+#continuation .pvMove {
+  display: flex;
+  align-items: center;
+  flex: none;
+  width: auto;
+  padding: 0 0.6em;
+}
+#lines button,
+#continuation button,
+#lines span {
+  white-space: nowrap;
+}
+#lines button {
+  font-size: clamp(10px, 3.1cqw, 15px);
+}
+#reviewPanel #suggestions {
+  height: clamp(70px, 11.5cqh, 108px);
+}
+@container (max-height:640px) {
+  #setup #roster button.rivalIcon {
+    width: min(100%, 10.7cqh);
+  }
+  #setup .identity {
+    gap: 0;
+  }
+  #app #pins,
+  #app #return {
+    height: 23px;
+  }
+}
+@container (orientation:landscape) and (max-height:550px) {
+  #setup #config > .divider {
+    display: none;
+  }
+  #setup #roster button.rivalIcon {
+    width: min(100%, 22cqh);
+  }
+  #setup .mentor {
+    height: 15cqh;
+  }
+  #setup .mentor::before {
+    background-size: contain;
+    background-position: right bottom;
+  }
+  #setup .mentor span {
+    padding: 0.3em;
+  }
+}
+#app .panel header {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+}
+#app .panel header button {
+  width: 100%;
+}
+#app .tabs:not(#filters) button[aria-pressed="false"] {
+  background: #f7e6c9;
+  color: #5f422d;
+}
+#app .tabs:not(#filters) button[aria-pressed="true"] {
+  background: #2d1c13;
+}
+:is(#app, dialog) button.primary:after {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  clip-path: inherit;
+  box-shadow: inset 0 0 0 1px #f3ce7fa6;
+  pointer-events: none;
+}
+#setup .field {
+  height: auto;
+}
+#exercises .history > span:nth-last-child(2) {
+  white-space: nowrap;
+}
+#exercises .history > span:nth-last-child(3) {
+  flex: 1;
+  min-width: 0;
+}
+#exercises small {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+#exercises .history {
+  gap: 4px;
+}
+#app #rail {
+  background: #33251c;
+}
+#app #moves .move:not(.chosen) {
+  color: #ffeac0;
+}
+#app #reviewPanel:has(#branch:not([hidden])) .measure {
+  flex-wrap: nowrap;
+}
+#reviewPanel:has(#branch:not([hidden])) .measure > b {
+  display: none;
+}
+#app #reviewPanel .measure {
+  height: auto;
+}
+#app #chartActions {
+  min-height: 0;
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+}
+#app #chartActions button {
+  min-height: 0;
+}
+#app #chartActions #savePoint[aria-pressed="true"] svg,
+#actions #mark[aria-pressed="true"] svg {
+  fill: currentColor;
+}
+#app #taskPanel .comparison strong {
+  color: inherit;
+}
+#app #taskPanel {
+  padding: 1cqh 4px;
+  gap: 1cqh;
+}
+#app .panel .empty,
+#settings a {
+  color: #fff0d1;
+}
+@container (max-height:610px) and (orientation:portrait) {
+  body[data-view="review"] #table {
+    --size: min(calc(97cqw - var(--rail-width) - 4px), calc(92cqh - 300px));
+  }
+  #app #reviewPanel .measure {
+    font-size: 11px;
+  }
+  #app #chartActions button {
+    font-size: 11px;
+  }
+  body[data-view="tasks"] #table {
+    --size: min(100%, calc(100cqh - 275px));
+  }
+}
+@container (orientation:landscape) {
+  #app #setup {
+    width: min(100%, 900px);
+  }
+  #setup #config .switch button {
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  #setup #levelWheel .levelOption {
+    height: 28px;
+    flex-basis: 19%;
+  }
+  body[data-view="tasks"] #app #table {
+    display: grid;
+    width: 100%;
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: auto auto;
+    align-content: center;
+    --size: min(46cqw, 75cqh);
+    --hand: 10cqh;
+    gap: 2cqh 2cqw;
+  }
+  body[data-view="tasks"] #arena {
+    grid-area: 1/1/3/2;
+    align-self: center;
+  }
+  body[data-view="tasks"] #controls {
+    grid-area: 2/2;
+  }
+  #taskTop {
+    grid-area: 1/2;
+  }
+}
+body:has(#app):not([data-view="live"]) {
+  background-blend-mode: normal;
+}
+#outcome {
+  --ink: #fff2d3;
+  --muted: #f3d9a5;
+}
+#outcome .dialogError {
+  color: #ffb69d;
+}
+#taskPanel #response {
+  height: clamp(50px, 8.5cqh, 68px);
+  padding: 3px;
+}
+#taskPanel #response .comparison {
+  height: 100%;
+}
+#taskPanel #response strong {
+  font-size: clamp(11px, 3.4cqw, 16px);
+  white-space: nowrap;
+}
+#app .mentor > span {
+  line-break: strict;
+}
+#app #levelWheel {
+  touch-action: pan-x;
+}
+#app #setup .switch {
+  gap: 6px;
+}
+#app #reviewPanel .candidateRow {
+  min-width: 0;
+}
+#app #lines button {
+  min-width: 0;
+  overflow: auto;
+  touch-action: pan-x;
+}
+#app #lines button strong {
+  font-size: min(1em, 2.95cqw);
+}
+#app #lines button strong.longMove {
+  font-size: min(1em, 2.55cqw);
+}
+#app #filters {
+  gap: 6px;
+}
+@container (orientation:portrait) and (max-height:680px) {
+  #taskPanel #response {
+    height: 48px;
+  }
+  body[data-view="tasks"] #table {
+    --size: min(100%, calc(100cqh - 300px));
+  }
+}

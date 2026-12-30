@@ -6,39 +6,41 @@
       name="viewport"
       content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
     />
-    <meta name="theme-color" content="#faf4e7" />
-    <title>将棋塾</title>
+    <meta name="theme-color" content="#201610" />
+    <title>昇龍</title>
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="icon" href="icon.svg" />
     <link rel="apple-touch-icon" href="icon-192.png" />
     <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="dojo.css" />
     <script type="module" src="main.js"></script>
   </head>
   <body>
     <main id="app">
       <section id="title" class="panel" hidden>
         <img src="icon.svg" alt="" />
-        <h1>将棋塾</h1>
+        <h1>昇龍</h1>
         <nav>
           <button data-go="setup" class="primary">対局</button
           ><button data-go="archive">解析</button
           ><button data-go="tasks">宿題</button>
           <button data-go="settings">設定</button>
         </nav>
-        <small id="appVersion">v0.9</small>
+        <small id="appVersion">v0.10</small>
       </section>
       <section id="setup" class="panel" hidden>
         <header>
-          <button data-go="title">‹ 戻る</button>
-          <h2>対局設定</h2>
+          <button data-go="title">‹ タイトル</button>
+          <h2>対局相手</h2>
           <span></span>
         </header>
         <div id="config">
           <div class="strengthField">
-            <label for="level">強さ</label>
+            <label class="divider" for="level">強さ</label>
             <select id="level" hidden aria-hidden="true"></select>
             <div id="levelWheel" aria-label="強さ" role="group"></div>
           </div>
+          <h3 class="divider">対局相手</h3>
           <div id="roster" aria-label="対戦相手"></div>
           <div class="identity">
             <h3 id="rivalName"></h3>
@@ -46,16 +48,19 @@
             <span id="rivalRate"></span>
           </div>
           <div class="field">
-            <span>手番</span>
+            <h3 class="divider">手番</h3>
             <div class="switch">
-              <button id="black">先手</button
-              ><button id="random">おまかせ</button
-              ><button id="white">後手</button>
+              <button id="random"><i aria-hidden="true">?</i>おまかせ</button>
+              <button id="black"><i aria-hidden="true"></i>先手</button>
+              <button id="white"><i aria-hidden="true"></i>後手</button>
             </div>
           </div>
         </div>
         <div id="resumeInfo" hidden></div>
         <button id="start" class="primary">対局開始</button>
+        <aside class="mentor">
+          <span id="setupAdvice">身の程にあった相手を選びなさい。</span>
+        </aside>
       </section>
       <section id="settings" class="panel" hidden>
         <header>
@@ -92,7 +97,7 @@
           <span></span>
         </header>
         <nav class="tabs" id="sections">
-          <button id="historyTab">対戦履歴</button
+          <button id="historyTab">対局履歴</button
           ><button id="statsTab">棋力分析</button>
         </nav>
         <div id="stats" hidden></div>
@@ -104,6 +109,9 @@
           <button id="earlier">前へ</button
           ><button id="more">もっと見る</button>
         </nav>
+        <aside class="mentor">
+          <span id="archiveAdvice">指南してほしい対局はどれかな？</span>
+        </aside>
       </section>
       <section id="table" hidden>
         <div id="stage">
@@ -114,8 +122,8 @@
           </div>
         </div>
         <header id="reviewTop">
-          <button id="toHistory">‹ 履歴</button><span id="result"></span
-          ><span id="comment"></span>
+          <button id="toHistory">‹ 履歴</button><b>棋譜</b
+          ><span id="result"></span><span id="comment"></span>
           <div id="opIcon">
             <div id="still"></div>
             <span id="oppText"></span>
@@ -172,6 +180,7 @@
           </div>
           <div id="reviewPanel">
             <div class="row measure">
+              <b>局面解析</b>
               <span><span id="scoreTitle">先手の評価値</span> </span
               ><button id="pins">付箋へ</button
               ><span id="pending" role="status"></span>
@@ -219,8 +228,12 @@
                 <span id="candidateTitle">候補手</span>
                 <div id="lines"></div>
               </div>
-              <div id="continuation"></div>
+              <div class="pvStrip">
+                <span>読み筋</span>
+                <div id="continuation"></div>
+              </div>
             </div>
+            <aside class="mentor"><span id="reviewAdvice"></span></aside>
           </div>
           <div id="taskPanel">
             <div id="response" class="row"></div>
@@ -228,6 +241,7 @@
               <button id="solution">答えを見る</button
               ><button id="another" class="primary">次の問題</button>
             </div>
+            <aside class="mentor"><span id="taskAdvice"></span></aside>
           </div>
         </div>
       </section>
@@ -242,6 +256,9 @@
           ><button id="marksTab">付箋局面</button>
         </nav>
         <div id="exercises"></div>
+        <aside class="mentor">
+          <span id="homeAdvice">どの局面に挑むかな？</span>
+        </aside>
       </section>
       <div id="notice" hidden role="status"></div>
     </main>

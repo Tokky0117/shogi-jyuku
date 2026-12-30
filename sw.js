@@ -1,4 +1,4 @@
-const version = "jyuku-b817a614135d2a1c";
+const version = "jyuku-a1a8d6c09d0a07ea";
 const books = "jyuku-books-v3";
 const core = [
   "./",
@@ -9,6 +9,9 @@ const core = [
   "opponents1.webp",
   "opponents2.webp",
   "room.webp",
+  "master.webp",
+  "dojo.webp",
+  "dojo.css",
   "wood.webp",
   "stone.webp",
   "icon-192.png",
@@ -31,18 +34,16 @@ const core = [
 ];
 self.addEventListener("install", (event) =>
   event.waitUntil(
-    caches
-      .open(version)
-      .then((cache) =>
-        cache.addAll(
-          core.map(
-            (path) =>
-              new Request(new URL(path, self.registration.scope), {
-                cache: "reload",
-              }),
-          ),
+    caches.open(version).then((cache) =>
+      cache.addAll(
+        core.map(
+          (path) =>
+            new Request(new URL(path, self.registration.scope), {
+              cache: "reload",
+            }),
         ),
       ),
+    ),
   ),
 );
 self.addEventListener("activate", (event) =>
@@ -73,17 +74,26 @@ self.addEventListener("fetch", (event) => {
       const isBook = url.pathname.includes("peta3.book.");
       const cache = await caches.open(isBook ? books : version);
       const cached = await cache.match(event.request, { ignoreSearch: true });
-      const response = cached || await fetch(event.request);
+      const response = cached || (await fetch(event.request));
       if (!cached && response.ok && isBook)
         await cache.put(event.request, response.clone()).catch(() => {});
       // GitHub Pages cannot supply isolation headers. Set these on documents
       // and worker entry points, including nested pthread workers.
-      if (["document", "worker", "sharedworker"].includes(event.request.destination) ||
-          url.pathname.endsWith(".js") || event.request.mode === "navigate") {
+      if (
+        ["document", "worker", "sharedworker"].includes(
+          event.request.destination,
+        ) ||
+        url.pathname.endsWith(".js") ||
+        event.request.mode === "navigate"
+      ) {
         const headers = new Headers(response.headers);
         headers.set("Cross-Origin-Opener-Policy", "same-origin");
         headers.set("Cross-Origin-Embedder-Policy", "require-corp");
-        return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+        return new Response(response.body, {
+          status: response.status,
+          statusText: response.statusText,
+          headers,
+        });
       }
       return response;
     })(),
