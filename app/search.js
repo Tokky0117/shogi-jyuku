@@ -44,14 +44,15 @@ export class Search {
     this.active = null;
     if (!job.options.analysis) return this.dispose();
     if (this.state !== "searching") return;
+    logEvent("eval-stop", { threads: this.threads });
     // Synchronous WASM cannot read stop during go. Never queue behind it.
     if (this.threads === 1) return this.dispose();
     this.state = "stopping";
     this.worker.postMessage(["stop"]);
     this.watch = setTimeout(() => this.restart(), 600);
   }
-  restart() {
-    logEvent("worker-restart", { threads: this.threads, state: this.state });
+  restart(cause = "watchdog") {
+    logEvent("worker-restart", { cause, threads: this.threads, state: this.state });
     const job = this.active;
     const multi = this.threads > 1;
     this.dispose();
@@ -87,6 +88,7 @@ export class Search {
         (options.analysis ? this.cpuReady : !reuseCPU)))
       this.dispose();
     const job = (this.active = {
+      started: performance.now(), reused: !!reuseCPU,
       position,
       options,
       done,
@@ -118,8 +120,8 @@ export class Search {
     try {
       const worker = (this.worker = new Worker("./engine.js"));
       logEvent("worker-start", { threads, analysis: !!options.analysis });
-      worker.onerror = () => {
-        if (worker === this.worker) this.restart();
+      worker.onerror = (event) => {
+        if (worker === this.worker) this.restart(event?.message || "worker-error");
       };
       worker.onmessage = ({ data }) => {
         if (worker === this.worker) this.receive(data);
@@ -130,8 +132,8 @@ export class Search {
           Math.min(3500, limit * 0.65),
         );
       worker.postMessage({ init: true, threads, book: options.book });
-    } catch {
-      this.restart();
+    } catch (error) {
+      this.restart(String(error));
     }
   }
   followsCpuTurn(position) {
@@ -151,8 +153,10 @@ export class Search {
   }
   go() {
     const { position, options, deadline } = this.active;
+    this.active.goAt = performance.now();
     this.state = "searching";
     this.previous = { position };
+    if (options.analysis) logEvent("eval-go", { threads: this.threads });
     const go = options.analysis
       ? "movetime " + Math.max(1, Math.floor(deadline - performance.now() - 80))
       : options.go;
@@ -171,6 +175,8 @@ export class Search {
   finish(move) {
     const job = this.active;
     const rows = job.latest;
+    const rawBest = move;
+    const now = performance.now();
     if (job.options.acceptMove && move && !job.options.acceptMove(move))
       move = undefined;
     const usable = this.usable(job);
@@ -183,10 +189,19 @@ export class Search {
       this.stop();
     }
     if (!move && !usable) return job.fail();
-    job.done(rows, move || rows[0].pv[0]);
+    const stats = job.options.analysis ? undefined : {
+      requested: Number(job.options.go?.split(" ")[1]) || null,
+      reused: job.reused,
+      initMs: Math.round(job.goAt - job.started),
+      searchMs: Math.round(now - job.goAt),
+      bestmove: rawBest || null,
+      reason: move ? "bestmove" : rawBest ? "invalid-bestmove" : "deadline-pv",
+      ...job.metrics,
+    };
+    job.done(rows, move || rows[0].pv[0], stats);
   }
   receive(data) {
-    if (data.startsWith("error")) return this.restart();
+    if (data.startsWith("error")) return this.restart(data);
     if (data === "readyok") {
       clearTimeout(this.watch);
       this.state = "idle";
@@ -198,11 +213,17 @@ export class Search {
       const draining = this.state === "stopping";
       this.state = "idle";
       if (draining) return this.prepare();
+      if (this.active?.options.analysis) logEvent("eval-done");
       if (this.active) this.finish(data.split(" ")[1]);
       return;
     }
     const job = this.active;
     if (!job || this.state !== "searching") return;
+    if (!job.options.analysis && data.startsWith("info depth")) {
+      const field = (key) => Number(data.match(new RegExp(" " + key + " ([0-9]+)"))?.[1] ?? NaN);
+      job.metrics = { nodes: field("nodes"), nps: field("nps"),
+        depth: field("depth"), engineMs: field("time"), mate: data.includes("score mate ") };
+    }
     const row = parseInfo(data);
     if (!row || row.rank > job.options.count) return;
     if (row.rank === 1) {

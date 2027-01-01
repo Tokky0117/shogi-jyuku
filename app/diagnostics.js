@@ -5,10 +5,14 @@ try {
   events = JSON.parse(localStorage.getItem(key) || "[]");
   if (!Array.isArray(events)) events = [];
 } catch {}
+const session = Date.now().toString(36);
 let timer;
 export function logEvent(event, detail = {}) {
-  events.push({ at: new Date().toISOString(), event, ...detail });
-  events = events.slice(-250);
+  events.push({ at: new Date().toISOString(), session, event, ...detail });
+  events = events.slice(-750);
+  if (["live-position", "cpu-start", "cpu-result", "worker-restart", "worker-start",
+       "resume-live", "error", "rejection", "test-end"].includes(event))
+    return flushDiagnostics();
   if (!timer) timer = setTimeout(flushDiagnostics, 750);
 }
 export function flushDiagnostics() {
@@ -20,7 +24,7 @@ export function flushDiagnostics() {
 }
 export function diagnosticText() {
   return JSON.stringify(
-    { app: "v0.11.1", userAgent: navigator.userAgent, events },
+    { app: "v0.11.2", userAgent: navigator.userAgent, events },
     null,
     2,
   );

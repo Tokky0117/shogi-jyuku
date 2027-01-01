@@ -1,3 +1,4 @@
+import { installTest } from "./cpu-test.js";
 import { styleFor } from "./style-choice.js";
 import { duel, skipCut, moveEffect, resultCut } from "./cutin.js";
 let openingId;
@@ -115,7 +116,7 @@ let game,
 const normalCpuMs = 9800,
   hardCpuMs = 20000;
 logEvent("startup", {
-  version: "0.11.1",
+  version: "0.11.2",
   isolated: globalThis.crossOriginIsolated,
   navigation: performance.getEntriesByType("navigation")[0]?.type,
 });
@@ -601,6 +602,7 @@ async function resume(data) {
   game = data;
   record = buildRecord(game);
   index = flashed = game.moves.length;
+  logEvent("resume-live", { ply: index, side: game.side, level: game.level });
   change("live");
   const moving = game.effects && !reduceMotion();
   dress($("backdrop"), game.rival, game.level);
@@ -797,9 +799,12 @@ async function cpuTurn(since) {
     const move = usi && p.createMoveByUSI(usi);
     return !!move && p.isValidMove(move);
   };
+  const ply = index, elapsed = () => Math.round(performance.now() - since);
+  logEvent("cpu-start", { ply, level, style: game.cpuStyle });
+  let evalMs;
   const evaluation = evaluator.cpuTurn(index, since + 9700).catch(() => {
     if (valid()) evaluator.pause();
-  });
+  }).then(() => { evalMs = elapsed(); });
   let base;
   if (game.book !== "none") {
     let timer;
@@ -818,6 +823,7 @@ async function cpuTurn(since) {
       clearTimeout(timer);
     }
   }
+  const lookupMs = elapsed();
   const decide = (start) =>
     new Promise((resolve) => {
       const settings = {
@@ -832,18 +838,15 @@ async function cpuTurn(since) {
       cpu.run(
         positionCommand(index),
         settings,
-        (rows, best) => {
+        (rows, best, stats) => {
           if (!valid()) return resolve(undefined);
           const selected = base
             ? best
             : choose(rows, best, level, game.cpuStyle, p);
-          resolve(
-            acceptMove(selected)
-              ? selected
-              : acceptMove(best)
-                ? best
-                : undefined,
-          );
+          const played = acceptMove(selected) ? selected : acceptMove(best) ? best : undefined;
+          logEvent("cpu-result", { ply, ...stats, bookMove: base?.move || null,
+            lookupMs, cpuMs: elapsed(), selected: played, candidates: rows.length });
+          resolve(played);
         },
         null,
         () => resolve(undefined),
@@ -865,12 +868,15 @@ async function cpuTurn(since) {
     }
     if (usi) break;
   }
+  const cpuMs = elapsed();
   await evaluation;
   if (!valid()) return;
   const delay = 520 - (performance.now() - since);
   if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
   if (!valid()) return;
   cpuStatus = "";
+  logEvent("cpu-response", { ply, cpuMs, evalMs, waitMs: Math.max(0, evalMs - cpuMs),
+    totalMs: elapsed(), move: usi });
   if (usi === "resign") return finish(game.side, "CPU投了");
   if (usi === "win") return finish(p.color, "入玉宣言勝ち");
   const move = usi && p.createMoveByUSI(usi);
@@ -2127,6 +2133,7 @@ window.addEventListener("pageshow", (event) => {
   )
     advance();
 });
+installTest($("cpuTest"), $("testStatus"));
 $("exportDiagnostics").onclick = () => {
   flushDiagnostics();
   const url = URL.createObjectURL(

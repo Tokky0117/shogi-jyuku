@@ -26,7 +26,7 @@
           ><button data-go="tasks">宿題</button>
           <button data-go="settings">設定</button>
         </nav>
-        <small id="appVersion">v0.11.1</small>
+        <small id="appVersion">v0.11.2</small>
       </section>
       <section id="setup" class="panel" hidden>
         <header>
@@ -86,6 +86,8 @@
             accept=".json,application/json"
             hidden
           />
+          <button id="cpuTest">CPU速度テスト（単独・並行）</button>
+          <output id="testStatus" aria-live="polite"></output>
           <button id="exportDiagnostics">診断ログを書き出す</button>
           <a href="credits.html">ライセンスと出典　›</a>
         </div>
