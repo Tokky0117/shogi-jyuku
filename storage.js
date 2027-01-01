@@ -102,7 +102,7 @@ export const list = () => transaction("readwrite", (history, index, done) => {
     const finish = () => done(games.sort((a, b) => b.finished - a.finished));
     for (const id of keys.result) {
       const row = byId.get(id);
-      if (row && Array.isArray(row.marks) && Array.isArray(row.problems) && row.finished) games.push(row);
+      if (row?.judgmentRevision === 5 && Array.isArray(row.marks) && Array.isArray(row.problems) && row.finished) games.push(row);
       else {
         missing++;
         const request = history.get(id);

@@ -57,11 +57,10 @@ export function styleScore(position, usi, style) {
   }
   return total;
 }
-const win = (e) => 100 / (1 + Math.exp(-e / 600));
+import { symmetricLoss } from "./judgment.js";
 export function withinBudget(level, first, gap) {
-  const a = [150, 130, 110, 90, 70, 50][level - 3],
-    x = Math.min(Math.abs(first), 2000);
-  return gap > 0 && win(x) - win(x - gap) < win(0) - win(-a);
+  const a = [150, 130, 110, 90, 70, 50][level - 3];
+  return gap > 0 && symmetricLoss(first, first - gap) < symmetricLoss(0, -a);
 }
 export function styledMove(rows, best, level, style, p) {
   if (!p || !["attack", "defense"].includes(style) || rows.length !== 2)

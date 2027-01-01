@@ -177,9 +177,6 @@ button.cutin:active:not(:disabled) {
   margin-right: 0.5em;
   clip-path: polygon(50% 0, 87% 14%, 100% 100%, 0 100%, 13% 14%);
 }
-.gote:before {
-  transform: rotate(180deg);
-}
 .winCount {
   left: 104%;
   width: 38cqw;
@@ -250,23 +247,10 @@ button.cutin:active:not(:disabled) {
   pointer-events: none;
 }
 .impact:before,
-.spark,
-.checkWord {
+.spark {
   content: "";
   position: absolute;
   pointer-events: none;
-}
-.impact.land:before,
-.impact.capture:before {
-  inset: 55% 0 0;
-  border: 2px solid #fff8db;
-  border-radius: 50%;
-  box-shadow: 0 0 6px #ff9d00;
-  animation: ripple 0.16s both;
-}
-.impact.capture:before {
-  inset: 0;
-  animation-duration: 0.25s;
 }
 .spark {
   top: 50%;
@@ -280,35 +264,7 @@ button.cutin:active:not(:disabled) {
   inset: -100% 0 0;
   background: linear-gradient(transparent, #ffef7d7a 92%, #fff);
   border-bottom: 2px solid #ffda53;
-  animation: shine 0.35s both;
-}
-.impact.check:before {
-  inset: 40% -85%;
-  transform: rotate(-32deg);
-  background: #c31d0c;
-  box-shadow: 0 0 6px #fd361e;
-  animation: shine 0.58s both;
-}
-.checkWord {
-  color: #981706;
-  font:
-    700 1em Shippori,
-    var(--serif);
-  white-space: nowrap;
-  text-shadow:
-    0 0 3px white,
-    0 0 6px #fff,
-    0 0 9px #ffd999;
-  animation: shine 0.6s both;
-}
-@keyframes ripple {
-  from {
-    scale: 0.4;
-  }
-  to {
-    scale: 1.65;
-    opacity: 0;
-  }
+  animation: shine 0.5s both;
 }
 @keyframes shine {
   0% {

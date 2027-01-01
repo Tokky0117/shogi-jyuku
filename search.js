@@ -1,6 +1,20 @@
 import { styledMove } from "./style-choice.js";
 import { logEvent } from "./diagnostics.js";
 // A Search belongs to a single game and a single analysis lane.
+// Serialize WASM allocation through readyok, including recovery and prewarming.
+const queue = [];
+let owner;
+function pump() {
+  if (owner || !queue.length) return;
+  owner = queue.shift();
+  owner.initialize();
+}
+function release(search) {
+  const i = queue.indexOf(search);
+  if (i >= 0) queue.splice(i, 1);
+  if (owner === search) owner = null;
+  pump();
+}
 let parallelUnavailable = false;
 export function threadCount(cores, replay) {
   const spare = cores - (replay ? 1 : 2);
@@ -27,6 +41,18 @@ export function parseInfo(line) {
   };
 }
 export class Search {
+  warm(threads = 1) {
+    threads = threads > 1 && !parallelUnavailable && globalThis.crossOriginIsolated &&
+      typeof SharedArrayBuffer !== "undefined" ? threads : 1;
+    if (this.worker || this.state === "queued") {
+      if (this.threads === threads || this.active) return;
+      this.dispose();
+    }
+    this.threads = threads;
+    this.state = "queued";
+    queue.push(this);
+    pump();
+  }
   dispose() {
     clearTimeout(this.timer);
     clearTimeout(this.watch);
@@ -36,6 +62,8 @@ export class Search {
     this.worker = this.active = this.previous = null;
     this.cpuReady = false;
     this.state = "off";
+    this.hasBook = false;
+    release(this);
   }
   stop() {
     const job = this.active;
@@ -55,6 +83,7 @@ export class Search {
     logEvent("worker-restart", { cause, threads: this.threads, state: this.state });
     const job = this.active;
     const multi = this.threads > 1;
+    if (this.state === "init" && !multi) this.initFailed = true;
     this.dispose();
     if (multi) parallelUnavailable = true;
     if (!job) return;
@@ -84,8 +113,7 @@ export class Search {
     const reuseCPU =
       this.cpuReady && !options.analysis && !options.book &&
       this.state === "idle" && this.followsCpuTurn(position);
-    if (this.worker && (threads !== this.threads ||
-        (options.analysis ? this.cpuReady : !reuseCPU)))
+    if ((this.worker || this.state === "queued") && threads !== this.threads)
       this.dispose();
     const job = (this.active = {
       started: performance.now(), reused: !!reuseCPU,
@@ -110,12 +138,14 @@ export class Search {
         Math.max(0, options.hardLimit - limit),
       );
     }, limit);
-    if (this.worker) {
+    if (this.state === "idle") {
       if (reuseCPU) this.go();
-      else if (this.state === "idle") this.prepare();
-      return;
-    }
-    this.threads = threads;
+      else this.prepare();
+    } else this.warm(threads);
+  }
+  initialize() {
+    const threads = this.threads;
+    const options = this.active?.options || { analysis: this.evaluation };
     this.state = "init";
     try {
       const worker = (this.worker = new Worker("./engine.js"));
@@ -126,11 +156,8 @@ export class Search {
       worker.onmessage = ({ data }) => {
         if (worker === this.worker) this.receive(data);
       };
-      if (threads > 1)
-        this.watch = setTimeout(
-          () => this.restart(),
-          Math.min(3500, limit * 0.65),
-        );
+      this.watch = setTimeout(() => this.restart("init-timeout"), threads > 1 ? 3500 : 5000);
+      this.hasBook = !!options.book;
       worker.postMessage({ init: true, threads, book: options.book });
     } catch (error) {
       this.restart(String(error));
@@ -146,7 +173,11 @@ export class Search {
   prepare() {
     const job = this.active;
     if (!job) return;
-    if (canReuse(this.previous, job.position)) return this.go();
+    if (job.options.book || this.hasBook) {
+      this.hasBook = !!job.options.book;
+      this.worker.postMessage({ configureBook: job.options.book || null });
+    } else if (!this.cpuReady && canReuse(this.previous, job.position)) return this.go();
+    this.cpuReady = false;
     this.state = "reset";
     this.previous = null;
     this.worker.postMessage(["isready", "usinewgame"]);
@@ -156,9 +187,11 @@ export class Search {
     this.active.goAt = performance.now();
     this.state = "searching";
     this.previous = { position };
-    if (options.analysis) logEvent("eval-go", { threads: this.threads });
+    if (options.analysis) logEvent("eval-go", {
+      threads: this.threads, nodes: options.nodes, slot: options.slot, count: options.count,
+    });
     const go = options.analysis
-      ? "movetime " + Math.max(1, Math.floor(deadline - performance.now() - 80))
+      ? options.nodes ? "nodes " + options.nodes : "movetime " + Math.max(1, Math.floor(deadline - performance.now() - 80))
       : options.go;
     this.worker.postMessage([
       "setoption name MultiPV value " + options.count,
@@ -180,16 +213,18 @@ export class Search {
     if (job.options.acceptMove && move && !job.options.acceptMove(move))
       move = undefined;
     const usable = this.usable(job);
-    if (!job.options.analysis && !job.options.book && move &&
+    if (job.options.nodes && !move)
+      logEvent("eval-timeout", { ...job.metrics, slot: job.options.slot });
+    if (!job.options.analysis && move &&
         this.state === "idle" && move !== "resign" && move !== "win") {
       clearTimeout(this.timer);
       this.active = null;
-      this.cpuReady = true;
+      this.cpuReady = !job.options.book;
     } else {
       this.stop();
     }
     if (!move && !usable) return job.fail();
-    const stats = job.options.analysis ? undefined : {
+    const stats = job.options.analysis ? { completed: !!move, ...job.metrics } : {
       requested: Number(job.options.go?.split(" ")[1]) || null,
       reused: job.reused,
       initMs: Math.round(job.goAt - job.started),
@@ -205,7 +240,13 @@ export class Search {
     if (data === "readyok") {
       clearTimeout(this.watch);
       this.state = "idle";
-      if (this.active) this.go();
+      this.initFailed = false;
+      if (owner === this) logEvent("worker-ready", { threads: this.threads });
+      release(this);
+      if (this.active) {
+        if (this.active.options.book && !this.hasBook) this.prepare();
+        else this.go();
+      }
       return;
     }
     if (data.startsWith("bestmove")) {
@@ -213,13 +254,13 @@ export class Search {
       const draining = this.state === "stopping";
       this.state = "idle";
       if (draining) return this.prepare();
-      if (this.active?.options.analysis) logEvent("eval-done");
+      if (this.active?.options.analysis) logEvent("eval-done", { ...this.active.metrics, slot: this.active.options.slot });
       if (this.active) this.finish(data.split(" ")[1]);
       return;
     }
     const job = this.active;
     if (!job || this.state !== "searching") return;
-    if (!job.options.analysis && data.startsWith("info depth")) {
+    if (data.startsWith("info depth")) {
       const field = (key) => Number(data.match(new RegExp(" " + key + " ([0-9]+)"))?.[1] ?? NaN);
       job.metrics = { nodes: field("nodes"), nps: field("nps"),
         depth: field("depth"), engineMs: field("time"), mate: data.includes("score mate ") };

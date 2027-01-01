@@ -58,7 +58,24 @@ async function init(book, threads) {
   engine.postMessage("isready");
   engine.postMessage("usinewgame");
 }
+// Alternate native file names so the engine cannot reuse a cached book
+// from a different position. The following isready loads the selected file.
+let second = false;
+function configureBook(book) {
+  let file = "no_book";
+  if (book) {
+    second = !second;
+    file = second ? "user_book2.db" : "user_book1.db";
+    const entry = book.base;
+    engine.FS.writeFile("/" + file, "#YANEURAOU-DB2016 1.00\nsfen " +
+      book.sfen + "\n" + entry.move + " none " + entry.score + " 32 1\n");
+    for (const side of ["Black", "White"])
+      engine.postMessage("setoption name BookEval" + side + "Limit value -99999");
+  }
+  engine.postMessage("setoption name BookFile value " + file);
+}
 onmessage = ({ data }) => {
+  if ("configureBook" in data) return configureBook(data.configureBook);
   if (data.init)
     return init(data.book, data.threads).catch((e) => postMessage("error " + e.message));
   for (const cmd of data) engine.postMessage(cmd);

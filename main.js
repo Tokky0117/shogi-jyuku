@@ -3893,6 +3893,100 @@ var RecordFormatType;
   RecordFormatType2[RecordFormatType2["USEN"] = 6] = "USEN";
 })(RecordFormatType || (RecordFormatType = {}));
 
+// app/judgment.js
+var spread = 2;
+var expected = (score) => 100 / (1 + Math.exp(-score / 600));
+function symmetricLoss(best, actual) {
+  const x = Math.min(Math.abs(best), 2e3);
+  return expected(x) - expected(x - (best - actual));
+}
+var classify = (loss2) => loss2 < 5 ? "\u901A\u5E38\u624B" : loss2 < 10 ? "\u7591\u554F\u624B" : loss2 < 20 ? "\u60AA\u624B" : "\u5927\u60AA\u624B";
+var isBad = (label2) => label2 === "\u60AA\u624B" || label2 === "\u5927\u60AA\u624B";
+var mate = (r) => r?.unit === "mate" || r?.unit === "end";
+var validBookValue = (r) => r?.unit === "cp" && Number.isInteger(r.score) && Math.abs(r.score) < 3e4;
+var validBookSet = (s) => {
+  const lines2 = s?.lines || [];
+  return !!s?.book && !s.partial && lines2.length > 0 && validBookValue(s) && lines2.every((r) => validBookValue(r) && r.pv?.[0] && !r.bound) && new Set(lines2.map((r) => r.pv[0])).size === lines2.length && lines2[0].score === s.score && lines2[0].pv[0] === s.pv?.[0];
+};
+var complete = (r) => r?.score != null && Number.isFinite(r.score) && !r.bound && (r.unit === "cp" || mate(r) && r.score !== 0) && (!r.book || validBookValue(r));
+var settled = (r) => complete(r) && !r.inherited && (r.unit === "end" || validBookSet(r) || !r.book && !r.partial && r.stable && r.depth >= 12 && !!r.pv?.[0]);
+function positionValue(g, ply) {
+  const direct = g.scores[ply];
+  const row = direct?.preview || direct;
+  if (complete(row) && (!direct?.book || validBookSet(direct)))
+    return direct?.preview ? { ...row, partial: true } : row;
+  const inherited = g.inherited?.[ply];
+  return complete(inherited) ? { ...inherited, inherited: true } : void 0;
+}
+function reuseCandidateValue(g, ply) {
+  if (ply < 1 || ply > g.moves.length || complete(g.scores[ply]) && (!g.scores[ply].book || validBookSet(g.scores[ply]))) return false;
+  const before = g.scores[ply - 1];
+  if (!complete(before) || before?.unit === "end" || before.book && !validBookSet(before)) return false;
+  const row = (before.lines || [before]).find((r) => r.pv?.[0] === g.moves[ply - 1] && complete(r) && r.depth === before.depth);
+  if (!row) return false;
+  const inherited = {
+    unit: row.unit,
+    score: row.unit === "mate" ? Math.sign(row.score) : row.score,
+    depth: row.depth,
+    book: !!before.book,
+    stable: !!before.stable
+  };
+  g.inherited ??= {};
+  if (JSON.stringify(g.inherited[ply]) === JSON.stringify(inherited)) return false;
+  g.inherited[ply] = inherited;
+  return true;
+}
+function judge(g, p) {
+  if (p < 1 || p > g.moves.length) return;
+  const sign = p % 2 ? 1 : -1;
+  const move = g.moves[p - 1], before = g.scores[p - 1], after = positionValue(g, p);
+  const result = {
+    matched: before?.pv?.[0] === move,
+    pending: true,
+    label: ""
+  };
+  if (before?.partial || before?.book && !validBookSet(before)) return result;
+  if (!complete(before) || before.unit === "end") return result;
+  const lines2 = before.lines?.length ? before.lines : [before];
+  const same = lines2.find((r) => r.pv?.[0] === move);
+  const played = after?.unit === "end" ? after : same || after;
+  if (!complete(played)) return result;
+  const valid = lines2.every(
+    (r) => complete(r) && !r.bound && r.depth === before.depth && r.pv?.[0]
+  ) && new Set(lines2.map((r) => r.pv[0])).size === lines2.length;
+  const final = (r) => settled(r) || r?.liveDone && complete(r) && !r.partial;
+  const comparable = played === same || final(after);
+  const scoreReady = (r) => validBookSet(r) || r?.scoreStable && r.depth >= 14 && !r.inherited && !r.partial && !r.bound && r.pv?.[0];
+  let ready = valid && final(before) && comparable;
+  if (mate(before) || mate(played)) {
+    const from = mate(before) ? Math.sign(sign * before.score) : 0;
+    const to = mate(played) ? Math.sign(sign * played.score) : 0;
+    if (from < to || mate(before) && !from || mate(played) && !to)
+      return result;
+    result.loss = from > to ? 100 : 0;
+    if (from > to) {
+      result.reason = to === -1 ? "\u8A70\u307F\u3092\u8A31\u3057\u305F" : "\u8A70\u307F\u3092\u9003\u3057\u305F";
+    }
+  } else {
+    result.loss = symmetricLoss(sign * before.score, sign * played.score);
+    if (valid && !same && result.loss >= 15 && scoreReady(before) && scoreReady(after))
+      ready = true;
+    result.borderline = [5, 10, 20].some((x) => Math.abs(x - result.loss) <= 1);
+  }
+  const candidate = classify(result.loss);
+  result.pending = !ready;
+  result.candidate = candidate;
+  if (ready) result.label = candidate;
+  return result;
+}
+var grade = (g, p) => judge(g, p)?.label || "";
+function mistakes(g) {
+  const points = [];
+  for (let p = 1; p <= g.moves.length; p++)
+    if (p % 2 === (g.side === "black" ? 1 : 0) && isBad(grade(g, p))) points.push(p - 1);
+  return points;
+}
+
 // app/style-choice.js
 var styles = ["best", "attack", "defense"];
 function styleFor(id, random = Math.random) {
@@ -3940,10 +4034,9 @@ function styleScore(position2, usi, style) {
   }
   return total;
 }
-var win = (e) => 100 / (1 + Math.exp(-e / 600));
-function withinBudget(level, first, gap2) {
-  const a = [150, 130, 110, 90, 70, 50][level - 3], x = Math.min(Math.abs(first), 2e3);
-  return gap2 > 0 && win(x) - win(x - gap2) < win(0) - win(-a);
+function withinBudget(level, first, gap) {
+  const a = [150, 130, 110, 90, 70, 50][level - 3];
+  return gap > 0 && symmetricLoss(first, first - gap) < symmetricLoss(0, -a);
 }
 function styledMove(rows, best, level, style, p) {
   if (!p || !["attack", "defense"].includes(style) || rows.length !== 2)
@@ -3953,10 +4046,10 @@ function styledMove(rows, best, level, style, p) {
     (r, i) => r?.rank === i + 1 && r.unit === "cp" && !r.bound && Number.isInteger(r.score) && r.depth > 0 && r.pv?.[0]
   ) || a.depth !== b.depth || a.pv[0] !== best || b.pv[0] === best)
     return best;
-  const gap2 = a.score - b.score;
-  if (!withinBudget(level, a.score, gap2)) return best;
+  const gap = a.score - b.score;
+  if (!withinBudget(level, a.score, gap)) return best;
   const diff = styleScore(p, b.pv[0], style) - styleScore(p, best, style);
-  return gap2 < 5 * Math.max(0, diff) ? b.pv[0] : best;
+  return gap < 5 * Math.max(0, diff) ? b.pv[0] : best;
 }
 
 // app/diagnostics.js
@@ -3996,13 +4089,26 @@ function flushDiagnostics() {
 }
 function diagnosticText() {
   return JSON.stringify(
-    { app: "v0.11.2", userAgent: navigator.userAgent, events },
+    { app: "v0.11.3", userAgent: navigator.userAgent, events },
     null,
     2
   );
 }
 
 // app/search.js
+var queue = [];
+var owner;
+function pump() {
+  if (owner || !queue.length) return;
+  owner = queue.shift();
+  owner.initialize();
+}
+function release(search) {
+  const i = queue.indexOf(search);
+  if (i >= 0) queue.splice(i, 1);
+  if (owner === search) owner = null;
+  pump();
+}
 var parallelUnavailable = false;
 function threadCount(cores, replay) {
   const spare = cores - (replay ? 1 : 2);
@@ -4010,8 +4116,8 @@ function threadCount(cores, replay) {
 }
 function canReuse(previous, position2) {
   if (!previous?.best) return false;
-  const gap2 = previous.position === "position startpos" ? " moves " : " ";
-  return position2 === previous.position + gap2 + previous.best;
+  const gap = previous.position === "position startpos" ? " moves " : " ";
+  return position2 === previous.position + gap + previous.best;
 }
 function parseInfo(line) {
   const match = line.match(
@@ -4029,6 +4135,17 @@ function parseInfo(line) {
   };
 }
 var Search = class {
+  warm(threads = 1) {
+    threads = threads > 1 && !parallelUnavailable && globalThis.crossOriginIsolated && typeof SharedArrayBuffer !== "undefined" ? threads : 1;
+    if (this.worker || this.state === "queued") {
+      if (this.threads === threads || this.active) return;
+      this.dispose();
+    }
+    this.threads = threads;
+    this.state = "queued";
+    queue.push(this);
+    pump();
+  }
   dispose() {
     clearTimeout(this.timer);
     clearTimeout(this.watch);
@@ -4038,6 +4155,8 @@ var Search = class {
     this.worker = this.active = this.previous = null;
     this.cpuReady = false;
     this.state = "off";
+    this.hasBook = false;
+    release(this);
   }
   stop() {
     const job = this.active;
@@ -4056,6 +4175,7 @@ var Search = class {
     logEvent("worker-restart", { cause, threads: this.threads, state: this.state });
     const job = this.active;
     const multi = this.threads > 1;
+    if (this.state === "init" && !multi) this.initFailed = true;
     this.dispose();
     if (multi) parallelUnavailable = true;
     if (!job) return;
@@ -4074,7 +4194,7 @@ var Search = class {
     this.stop();
     const threads = options2.analysis && !parallelUnavailable && globalThis.crossOriginIsolated && typeof SharedArrayBuffer !== "undefined" ? options2.threads || 1 : 1;
     const reuseCPU = this.cpuReady && !options2.analysis && !options2.book && this.state === "idle" && this.followsCpuTurn(position2);
-    if (this.worker && (threads !== this.threads || (options2.analysis ? this.cpuReady : !reuseCPU)))
+    if ((this.worker || this.state === "queued") && threads !== this.threads)
       this.dispose();
     const job = this.active = {
       started: performance.now(),
@@ -4100,12 +4220,14 @@ var Search = class {
         Math.max(0, options2.hardLimit - limit)
       );
     }, limit);
-    if (this.worker) {
+    if (this.state === "idle") {
       if (reuseCPU) this.go();
-      else if (this.state === "idle") this.prepare();
-      return;
-    }
-    this.threads = threads;
+      else this.prepare();
+    } else this.warm(threads);
+  }
+  initialize() {
+    const threads = this.threads;
+    const options2 = this.active?.options || { analysis: this.evaluation };
     this.state = "init";
     try {
       const worker = this.worker = new Worker("./engine.js");
@@ -4116,11 +4238,8 @@ var Search = class {
       worker.onmessage = ({ data }) => {
         if (worker === this.worker) this.receive(data);
       };
-      if (threads > 1)
-        this.watch = setTimeout(
-          () => this.restart(),
-          Math.min(3500, limit * 0.65)
-        );
+      this.watch = setTimeout(() => this.restart("init-timeout"), threads > 1 ? 3500 : 5e3);
+      this.hasBook = !!options2.book;
       worker.postMessage({ init: true, threads, book: options2.book });
     } catch (error) {
       this.restart(String(error));
@@ -4135,7 +4254,11 @@ var Search = class {
   prepare() {
     const job = this.active;
     if (!job) return;
-    if (canReuse(this.previous, job.position)) return this.go();
+    if (job.options.book || this.hasBook) {
+      this.hasBook = !!job.options.book;
+      this.worker.postMessage({ configureBook: job.options.book || null });
+    } else if (!this.cpuReady && canReuse(this.previous, job.position)) return this.go();
+    this.cpuReady = false;
     this.state = "reset";
     this.previous = null;
     this.worker.postMessage(["isready", "usinewgame"]);
@@ -4145,8 +4268,13 @@ var Search = class {
     this.active.goAt = performance.now();
     this.state = "searching";
     this.previous = { position: position2 };
-    if (options2.analysis) logEvent("eval-go", { threads: this.threads });
-    const go = options2.analysis ? "movetime " + Math.max(1, Math.floor(deadline - performance.now() - 80)) : options2.go;
+    if (options2.analysis) logEvent("eval-go", {
+      threads: this.threads,
+      nodes: options2.nodes,
+      slot: options2.slot,
+      count: options2.count
+    });
+    const go = options2.analysis ? options2.nodes ? "nodes " + options2.nodes : "movetime " + Math.max(1, Math.floor(deadline - performance.now() - 80)) : options2.go;
     this.worker.postMessage([
       "setoption name MultiPV value " + options2.count,
       position2,
@@ -4164,15 +4292,17 @@ var Search = class {
     if (job.options.acceptMove && move && !job.options.acceptMove(move))
       move = void 0;
     const usable = this.usable(job);
-    if (!job.options.analysis && !job.options.book && move && this.state === "idle" && move !== "resign" && move !== "win") {
+    if (job.options.nodes && !move)
+      logEvent("eval-timeout", { ...job.metrics, slot: job.options.slot });
+    if (!job.options.analysis && move && this.state === "idle" && move !== "resign" && move !== "win") {
       clearTimeout(this.timer);
       this.active = null;
-      this.cpuReady = true;
+      this.cpuReady = !job.options.book;
     } else {
       this.stop();
     }
     if (!move && !usable) return job.fail();
-    const stats = job.options.analysis ? void 0 : {
+    const stats = job.options.analysis ? { completed: !!move, ...job.metrics } : {
       requested: Number(job.options.go?.split(" ")[1]) || null,
       reused: job.reused,
       initMs: Math.round(job.goAt - job.started),
@@ -4188,7 +4318,13 @@ var Search = class {
     if (data === "readyok") {
       clearTimeout(this.watch);
       this.state = "idle";
-      if (this.active) this.go();
+      this.initFailed = false;
+      if (owner === this) logEvent("worker-ready", { threads: this.threads });
+      release(this);
+      if (this.active) {
+        if (this.active.options.book && !this.hasBook) this.prepare();
+        else this.go();
+      }
       return;
     }
     if (data.startsWith("bestmove")) {
@@ -4196,13 +4332,13 @@ var Search = class {
       const draining = this.state === "stopping";
       this.state = "idle";
       if (draining) return this.prepare();
-      if (this.active?.options.analysis) logEvent("eval-done");
+      if (this.active?.options.analysis) logEvent("eval-done", { ...this.active.metrics, slot: this.active.options.slot });
       if (this.active) this.finish(data.split(" ")[1]);
       return;
     }
     const job = this.active;
     if (!job || this.state !== "searching") return;
-    if (!job.options.analysis && data.startsWith("info depth")) {
+    if (data.startsWith("info depth")) {
       const field = (key3) => Number(data.match(new RegExp(" " + key3 + " ([0-9]+)"))?.[1] ?? NaN);
       job.metrics = {
         nodes: field("nodes"),
@@ -4429,7 +4565,7 @@ var rivals = [
   ["\u60A0", "\u30AA\u30FC\u30EB\u30E9\u30A6\u30F3\u30C0\u30FC", null]
 ];
 function opening(id) {
-  const choices = Object.keys(strategies).filter((k2) => k2 !== "surprise");
+  const choices = Object.keys(strategies).filter((k) => k !== "surprise");
   return rivals[id][2] || choices[Math.floor(Math.random() * choices.length)];
 }
 var fabrics = [
@@ -4497,7 +4633,7 @@ async function silhouette(id) {
       const p = i * 4;
       if (data[p + 3] && data[p] > 232 && data[p + 1] > 226 && data[p + 2] > 211) {
         data[p + 3] = 0;
-        queue.push(i);
+        queue2.push(i);
       }
     };
     ctx.drawImage(
@@ -4512,14 +4648,14 @@ async function silhouette(id) {
       w
     );
     const img = ctx.getImageData(0, y * w, w, w), data = img.data;
-    const queue = [];
-    for (let k2 = 0; k2 < w; k2++) {
-      visit(k2);
-      visit(w * k2);
-      visit(w * k2 + w - 1);
+    const queue2 = [];
+    for (let k = 0; k < w; k++) {
+      visit(k);
+      visit(w * k);
+      visit(w * k + w - 1);
     }
-    while (queue.length) {
-      const i = queue.pop();
+    while (queue2.length) {
+      const i = queue2.pop();
       if (i % w) visit(i - 1);
       if ((i + 1) % w) visit(i + 1);
       if (i >= w) visit(i - w);
@@ -4536,120 +4672,6 @@ async function silhouette(id) {
   alpha.fillStyle = "white";
   alpha.fillRect(0, 0, w, w * 4);
   return { canvas, mask: mask.toDataURL() };
-}
-
-// app/judgment.js
-var spread = 2;
-var k = 600;
-var questionable = 5;
-var bad = 12;
-var near = 1;
-var gap = 5;
-var expected = (score) => 100 / (1 + Math.exp(-score / k));
-var mate = (r) => r?.unit === "mate" || r?.unit === "end";
-var validBookValue = (r) => r?.unit === "cp" && Number.isInteger(r.score) && Math.abs(r.score) < 3e4;
-var validBookSet = (s) => {
-  const lines2 = s?.lines || [];
-  return !!s?.book && !s.partial && lines2.length > 0 && validBookValue(s) && lines2.every((r) => validBookValue(r) && r.pv?.[0] && !r.bound) && new Set(lines2.map((r) => r.pv[0])).size === lines2.length && lines2[0].score === s.score && lines2[0].pv[0] === s.pv?.[0];
-};
-var complete = (r) => r?.score != null && Number.isFinite(r.score) && !r.bound && (r.unit === "cp" || mate(r) && r.score !== 0) && (!r.book || validBookValue(r));
-var settled = (r) => complete(r) && !r.inherited && (r.unit === "end" || validBookSet(r) || !r.book && !r.partial && r.stable && r.depth >= 12 && !!r.pv?.[0]);
-function positionValue(g, ply) {
-  const direct = g.scores[ply];
-  const row = direct?.preview || direct;
-  if (complete(row) && (!direct?.book || validBookSet(direct)))
-    return direct?.preview ? { ...row, partial: true } : row;
-  const inherited = g.inherited?.[ply];
-  return complete(inherited) ? { ...inherited, inherited: true } : void 0;
-}
-function reuseCandidateValue(g, ply) {
-  if (ply < 1 || ply > g.moves.length || complete(g.scores[ply]) && (!g.scores[ply].book || validBookSet(g.scores[ply]))) return false;
-  const before = g.scores[ply - 1];
-  if (!complete(before) || before?.unit === "end" || before.book && !validBookSet(before)) return false;
-  const row = (before.lines || [before]).find((r) => r.pv?.[0] === g.moves[ply - 1] && complete(r) && r.depth === before.depth);
-  if (!row) return false;
-  const inherited = {
-    unit: row.unit,
-    score: row.unit === "mate" ? Math.sign(row.score) : row.score,
-    depth: row.depth,
-    book: !!before.book,
-    stable: !!before.stable
-  };
-  g.inherited ??= {};
-  if (JSON.stringify(g.inherited[ply]) === JSON.stringify(inherited)) return false;
-  g.inherited[ply] = inherited;
-  return true;
-}
-function recapture(moves, p) {
-  if (p < 2) return false;
-  const previous = moves[p - 2], to = moves[p - 1].slice(2, 4);
-  if (previous[1] === "*" || previous.slice(2, 4) !== to) return false;
-  for (let j = p - 3; j >= 0; j--) {
-    if (moves[j].slice(2, 4) === to) return true;
-    if (moves[j].slice(0, 2) === to) return false;
-  }
-  return "acgi".includes(to[1]) || /^[28][bh]$/.test(to);
-}
-function judge(g, p) {
-  if (p < 1 || p > g.moves.length || p % 2 !== (g.side === "black" ? 1 : 0))
-    return;
-  const sign = g.side === "black" ? 1 : -1;
-  const move = g.moves[p - 1], before = g.scores[p - 1], after = positionValue(g, p);
-  const result = {
-    matched: before?.pv?.[0] === move,
-    pending: true,
-    label: ""
-  };
-  if (before?.partial || before?.book && !validBookSet(before)) return result;
-  if (!complete(before) || before.unit === "end") return result;
-  const lines2 = before.lines?.length ? before.lines : [before];
-  const same = lines2.find((r) => r.pv?.[0] === move);
-  const played = after?.unit === "end" ? after : same || after;
-  if (!complete(played)) return result;
-  const valid = lines2.every(
-    (r) => complete(r) && !r.bound && r.depth === before.depth && r.pv?.[0]
-  ) && new Set(lines2.map((r) => r.pv[0])).size === lines2.length;
-  const withinDepth = !!(before.book || after?.book || Math.abs(before.depth - after?.depth) <= 6);
-  const comparable = played === same || settled(after) && (after.unit === "end" || withinDepth);
-  let ready = valid && settled(before) && comparable;
-  const points = (r) => expected(sign * r.score);
-  let candidate = "";
-  if (mate(before) || mate(played)) {
-    const from = mate(before) ? Math.sign(sign * before.score) : 0;
-    const to = mate(played) ? Math.sign(sign * played.score) : 0;
-    if (from < to || mate(before) && !from || mate(played) && !to)
-      return result;
-    result.loss = from > to ? 100 : 0;
-    if (from > to) {
-      candidate = "\u60AA\u624B";
-      result.reason = to === -1 ? "\u8A70\u307F\u3092\u8A31\u3057\u305F" : "\u8A70\u307F\u3092\u9003\u3057\u305F";
-    }
-  } else {
-    const delta = result.loss = points(before) - points(played);
-    if (delta < -3) return result;
-    if (!same && valid && withinDepth && delta >= bad + 2 * spread + near && [before, after].every(
-      (r) => r && !r.inherited && (validBookSet(r) || r.scoreStable && !r.bound && r.depth >= 14 && r.pv?.[0])
-    ))
-      ready = true;
-    const second = lines2[1];
-    const lead = second?.unit === "cp" ? points(before) - points(second) : 0;
-    result.borderline = [questionable, bad].some((x) => Math.abs(x - delta) <= near) || !!second && Math.abs(lead - gap) <= near && delta <= near;
-    if (delta >= bad) candidate = "\u60AA\u624B";
-    else if (delta >= questionable) candidate = "\u7591\u554F\u624B";
-    else if (Math.abs(delta) <= near && second && lead >= gap && !recapture(g.moves, p))
-      candidate = "\u597D\u624B";
-  }
-  result.pending = !ready;
-  result.candidate = candidate;
-  if (ready) result.label = candidate;
-  return result;
-}
-var grade = (g, p) => judge(g, p)?.label || "";
-function mistakes(g) {
-  const points = [];
-  for (let p = 1; p <= g.moves.length; p++)
-    if (grade(g, p) === "\u60AA\u624B") points.push(p - 1);
-  return points;
 }
 
 // app/codec.js
@@ -4685,6 +4707,7 @@ function summary(g) {
     result,
     reason,
     length: g.moves.length,
+    judgmentRevision: 5,
     problems: mistakes(g).filter((p) => p >= (g.startPly ?? 0)),
     marks: [...new Set(g.marks || [])].sort((a, b) => a - b),
     ...g.startPly == null ? {} : { startPly: g.startPly }
@@ -4704,7 +4727,7 @@ function pack(g) {
       continue;
     }
     const lines2 = [s, ...s.lines?.slice(1) || []];
-    words.push(lines2.length | (s.stable ? 8 : 0) | (s.scoreStable ? 16 : 0) | (s.preview ? 32 : 0) | (s.book ? 64 : 0) | (s.partial ? 128 : 0));
+    words.push(lines2.length | (s.liveDone ? 256 : 0) | (s.stable ? 8 : 0) | (s.scoreStable ? 16 : 0) | (s.preview ? 32 : 0) | (s.book ? 64 : 0) | (s.partial ? 128 : 0));
     if (s.preview) lines2.unshift(s.preview);
     for (const l of lines2) {
       const pv = (l.pv || []).slice(0, 8);
@@ -4757,6 +4780,7 @@ function unpack(raw) {
     scores[p] = { ...lines2[0], lines: lines2, stable: !!(flag & 8) };
     if (preview) scores[p].preview = preview;
     if (flag & 64) scores[p].book = true;
+    if (flag & 256) scores[p].liveDone = true;
     if (flag & 128) scores[p].partial = true;
     if (flag & 16) scores[p].scoreStable = true;
   }
@@ -4879,7 +4903,7 @@ var list = () => transaction("readwrite", (history2, index2, done) => {
     const finish2 = () => done(games.sort((a, b) => b.finished - a.finished));
     for (const id of keys.result) {
       const row = byId.get(id);
-      if (row && Array.isArray(row.marks) && Array.isArray(row.problems) && row.finished) games.push(row);
+      if (row?.judgmentRevision === 5 && Array.isArray(row.marks) && Array.isArray(row.problems) && row.finished) games.push(row);
       else {
         missing++;
         const request = history2.get(id);
@@ -4998,49 +5022,37 @@ function resultCut(g, delay) {
     part(art, "endReason", g.reason);
   });
 }
-function effectType(move, checked) {
-  return checked ? "check" : move.promote ? "promote" : move.capturedPieceType ? "capture" : "land";
-}
-function moveEffect(move, p) {
-  const type = effectType(move, p.checked);
-  const target = p.checked ? p.board.findKing(p.color) : move.to;
+function moveEffect(move) {
+  const target = move.to;
   const cell = document.querySelector(
     '#board [data-square="' + target?.usi + '"]'
   );
   if (!cell) return;
-  const box = cell.getBoundingClientRect(), fx = part(document.body, "impact " + type);
+  const box = cell.getBoundingClientRect(), fx = part(document.body, "impact promote");
   Object.assign(fx.style, {
     left: box.x + "px",
     top: box.y + "px",
     width: box.width + "px",
     height: box.height + "px"
   });
-  if (type === "check") {
-    const text = part(fx, "checkWord", "\u738B\u624B");
-    text.style.left = box.left > innerWidth / 2 ? "-150%" : "110%";
-    text.style.fontSize = box.width * 0.63 + "px";
+  for (let i = 0; i < 14; i++) {
+    const dot = part(fx, "spark");
+    const r = box.width * (0.75 + i % 4 * 0.18);
+    const x = box.width * (i / 14 - 0.5);
+    const y = -r;
+    dot.animate(
+      [
+        { transform: "scale(.3)" },
+        { opacity: 1, offset: 0.45 },
+        {
+          transform: "translate(" + x + "px," + y + "px) rotate(150deg)",
+          opacity: 0
+        }
+      ],
+      { duration: 500, fill: "forwards" }
+    );
   }
-  if (type === "capture" || type === "promote") {
-    for (let i = 0; i < 14; i++) {
-      const dot = part(fx, "spark");
-      const angle = i * 2 * Math.PI / 14;
-      const r = box.width * (0.75 + i % 4 * 0.18);
-      const x = type === "promote" ? box.width * (i / 14 - 0.5) : Math.cos(angle) * r;
-      const y = type === "promote" ? -r : Math.sin(angle) * r;
-      dot.animate(
-        [
-          { transform: "scale(.3)" },
-          { opacity: 1, offset: 0.45 },
-          {
-            transform: "translate(" + x + "px," + y + "px) rotate(150deg)",
-            opacity: 0
-          }
-        ],
-        { duration: type === "promote" ? 350 : 250, fill: "forwards" }
-      );
-    }
-  }
-  setTimeout(() => fx.remove(), 650);
+  setTimeout(() => fx.remove(), 500);
 }
 
 // app/mentor.js
@@ -5058,11 +5070,8 @@ function advice(g, ply, busy = false) {
     return score > 0 ? "\u3053\u3061\u3089\u306B\u8A70\u307F\u7B4B\u304C\u3042\u308B\u306A\u3002" : "\u76F8\u624B\u306B\u8A70\u307F\u7B4B\u304C\u3042\u308B\u306A\u3002";
   }
   if (!mine && ply > 0) {
-    const before = g.scores[ply - 1];
-    if (settled(before) && !before.preview && before.unit === "cp" && before.pv?.[0] === g.moves[ply - 1] && score - sign * before.score >= 100)
-      return "\u60AA\u304F\u306A\u3044\u624B\u3060\u306A\u3002";
     const judgment = grade(g, ply);
-    if (judgment === "\u60AA\u624B") return "\u7518\u3048\u305F\u624B\u3060\u306A\u3002";
+    if (judgment === "\u5927\u60AA\u624B" || judgment === "\u60AA\u624B") return "\u7518\u3048\u305F\u624B\u3060\u306A\u3002";
     if (judgment === "\u7591\u554F\u624B") return "\u3044\u307E\u3044\u3061\u306A\u624B\u3060\u306A\u3002";
   }
   if (score >= 1e3) return "\u3053\u308C\u306F\u52DD\u3061\u5207\u3089\u306A\u3044\u3068\u3044\u3051\u306A\u3044\u306A\u3002";
@@ -5122,9 +5131,6 @@ function results(rows, months = 0, now = /* @__PURE__ */ new Date()) {
     change: Math.round(rating) - Math.round(start2),
     ...tally(games)
   };
-}
-function lost500(before, after, ply) {
-  return before != null && after != null && (before - after) * (ply % 2 ? 1 : -1) >= 500;
 }
 
 // app/books.js
@@ -5292,7 +5298,8 @@ var Analyst = class {
   constructor(game2, onUpdate, options2 = {}) {
     this.g = game2;
     this.update = onUpdate;
-    this.runners = [new Search(), new Search()];
+    this.runners = options2.runners || [new Search(), new Search()];
+    for (const runner of this.runners) runner.evaluation = true;
     this.jobs = [null, null];
     this.attempts = /* @__PURE__ */ new Map();
     game2.budgets ??= [];
@@ -5306,14 +5313,14 @@ var Analyst = class {
     this.jobs[i] = null;
     clearTimeout(job?.bookTimer);
     job?.bookController?.abort();
-    this.runners[i].stop();
+    (job?.runner || this.runners[i]).stop();
     job?.resolve();
   }
-  pause() {
+  pause(dispose = true) {
     this.paused = true;
-    this.stop(0);
     this.stop(1);
-    for (const runner of this.runners) runner.dispose?.();
+    this.stop(0);
+    if (dispose) for (const runner of this.runners) runner.dispose?.();
   }
   focus(ply, replay) {
     if (this.ply !== ply || this.replay !== replay) this.stop(0);
@@ -5329,8 +5336,8 @@ var Analyst = class {
     const priority = /* @__PURE__ */ new Map(), urgent = new Set(g.marks), recheck = /* @__PURE__ */ new Set();
     for (let p = 1; p <= g.moves.length; p++) {
       const j = judge(g, p);
-      if (!j) continue;
-      const important = j.candidate === "\u60AA\u624B" || j.candidate === "\u597D\u624B" || j.borderline;
+      if (!j || p % 2 !== (g.side === "black" ? 1 : 0)) continue;
+      const important = j.candidate === "\u60AA\u624B" || j.candidate === "\u5927\u60AA\u624B" || j.borderline;
       for (const i of [p - 1, p]) {
         if (important || j.pending && g.scores[i]) urgent.add(i);
         if (j.pending && g.scores[p - 1]?.stable && g.scores[p]?.stable)
@@ -5351,20 +5358,23 @@ var Analyst = class {
     if (pending2.length) this.start(1, pending2[0], seconds(pending2[0]));
   }
   start(slot, ply, seconds) {
-    const g = this.g, runner = this.runners[slot], test = new Stability();
+    const g = this.g, test = new Stability();
     const job = this.jobs[slot] = { ply, seconds };
     job.done = new Promise((resolve) => {
       job.resolve = resolve;
     });
     const deadline = performance.now() + seconds * 1e3;
-    const count = this.count(ply, g);
+    const bookCount = this.count(ply, g);
+    const count = this.live ? Math.min(1, bookCount) : bookCount;
     const position2 = "position startpos" + (ply ? " moves " + g.moves.slice(0, ply).join(" ") : "");
-    const finish2 = (rows = [], stable = false) => {
+    const finish2 = (rows = [], stable = false, completed = false) => {
       if (this.jobs[slot] !== job) return;
       record2(rows, stable);
+      if (this.live && completed && rows.length && g.scores[ply]?.depth === rows[0].depth && g.scores[ply]?.pv?.[0] === rows[0].pv[0])
+        g.scores[ply].liveDone = true;
       this.stop(slot);
       this.attempts.set(ply, seconds);
-      if (rows.length && g.scores[ply] && !g.scores[ply].book)
+      if (!this.live && rows.length && g.scores[ply] && !g.scores[ply].book)
         g.budgets[ply] = Math.max(g.budgets[ply] || 0, Math.floor(seconds));
       this.schedule();
       this.update(ply, true);
@@ -5405,6 +5415,15 @@ var Analyst = class {
     }
     const search = () => {
       if (this.jobs[slot] !== job) return;
+      let runner = this.runners[slot];
+      if (this.live && slot === 1 && runner.initFailed) {
+        if (this.jobs[0]) {
+          this.jobs[0].done.then(search);
+          return;
+        }
+        runner = this.runners[0];
+      }
+      job.runner = runner;
       const remaining2 = deadline - performance.now();
       if (remaining2 <= 0 || !count) return finish2();
       runner.run(
@@ -5412,19 +5431,24 @@ var Analyst = class {
         {
           count,
           analysis: true,
-          threads: slot === 0 ? threadCount(
+          ...this.live ? { nodes: 3e5, slot } : {},
+          threads: !this.live && slot === 0 ? threadCount(
             globalThis.navigator?.hardwareConcurrency || 1,
             this.replay
           ) : 1
         },
-        (rows) => finish2(rows),
+        (rows, _, stats) => finish2(rows, false, stats?.completed),
         (rows) => {
           if (this.jobs[slot] !== job) return;
-          if (test.accept(rows, count)) return finish2(rows, true);
+          if (!this.live && test.accept(rows, count)) return finish2(rows, true);
           record2(rows);
           this.update(ply, false);
         },
-        () => finish2(),
+        () => {
+          if (this.live && slot === 1 && runner === this.runners[1] && runner.initFailed)
+            search();
+          else finish2();
+        },
         remaining2
       );
     };
@@ -5438,14 +5462,14 @@ var Analyst = class {
         clearTimeout(job.bookTimer);
         job.bookController.abort();
         entries = Array.isArray(entries) ? entries : [];
-        const lines2 = entries.slice(0, count).filter((r) => r?.pv?.[0]).map((r) => ({
+        const lines2 = entries.slice(0, bookCount).filter((r) => r?.pv?.[0]).map((r) => ({
           unit: r.unit,
           depth: r.depth,
           score: r.score * (ply % 2 ? -1 : 1),
           pv: r.pv.slice(0, 8)
         }));
         const result = { ...lines2[0], lines: lines2, book: true, stable: false };
-        if (lines2.length && entries.slice(0, count).every(validBookValue) && validBookSet(result)) {
+        if (lines2.length && entries.slice(0, bookCount).every(validBookValue) && validBookSet(result)) {
           g.scores[ply] = result;
           if (g.inherited) delete g.inherited[ply];
           finish2();
@@ -5468,66 +5492,39 @@ var Analyst = class {
   }
 };
 var LiveAnalyst = class extends Analyst {
-  phase = 0;
+  live = true;
   schedule() {
-  }
-  pause() {
-    this.phase++;
-    super.pause();
   }
   inherit(ply) {
     if (reuseCandidateValue(this.g, ply)) this.update(ply, false);
   }
   playerTurn(ply) {
-    this.phase++;
-    this.stop(0);
-    this.ply = ply;
-    this.replay = false;
     this.paused = false;
     this.inherit(ply);
-    if (!settled(this.g.scores[ply]) && Math.max(this.g.budgets[ply] || 0, this.attempts.get(ply) || 0) < 5)
+    if (this.jobs[0]?.ply === ply) return;
+    this.stop(0);
+    if (!this.g.scores[ply]?.liveDone && !settled(this.g.scores[ply]) && !this.attempts.has(ply))
       this.start(0, ply, 5);
   }
   async cpuTurn(ply, deadline) {
-    const phase = ++this.phase;
-    this.ply = ply;
-    this.replay = false;
     this.paused = false;
-    const active = () => this.phase === phase && !this.paused;
-    const before = ply - 1;
-    const left = () => Math.max(0, deadline - performance.now());
-    const wait = async (job, limit) => {
-      if (!job) return;
-      let timer2;
-      await Promise.race([
-        job.done,
-        new Promise((resolve) => {
-          timer2 = setTimeout(resolve, limit);
-        })
-      ]);
-      clearTimeout(timer2);
-      if (active() && this.jobs[0] === job) this.stop(0);
-    };
-    try {
-      if (this.jobs[0] && this.jobs[0].ply !== before) this.stop(0);
-      if (before >= 0 && ply % 2 === (this.g.side === "black" ? 1 : 0)) {
-        const beforeDeadline = performance.now() + Math.min(5e3, left() / 2);
-        const beforeLeft = () => Math.max(0, beforeDeadline - performance.now());
-        if (this.jobs[0]) await wait(this.jobs[0], beforeLeft());
-        if (active() && !settled(this.g.scores[before]) && beforeLeft() >= 200)
-          await wait(this.start(0, before, beforeLeft() / 1e3), beforeLeft());
-      }
-      if (!active()) return;
-      this.inherit(ply);
-      if (!settled(this.g.scores[ply]) && left() >= 100)
-        await wait(this.start(0, ply, Math.min(5e3, left()) / 1e3), left());
-    } finally {
-      if (active()) {
-        this.stop(0);
-        if (this.runners[0].state !== "idle") this.runners[0].dispose?.();
-        this.update(ply, true);
-      }
-    }
+    if (this.jobs[0]?.ply !== ply - 1) this.stop(0);
+    this.inherit(ply);
+    const left = Math.min(5e3, deadline - performance.now());
+    if (left > 0 && !this.g.scores[ply]?.liveDone && !settled(this.g.scores[ply]) && !this.attempts.has(ply))
+      this.start(1, ply, left / 1e3);
+    const jobs = this.jobs.slice();
+    let timer2;
+    await Promise.race([
+      Promise.all(jobs.map((j) => j?.done)),
+      new Promise((resolve) => {
+        timer2 = setTimeout(resolve, Math.max(0, left));
+      })
+    ]);
+    clearTimeout(timer2);
+    jobs.forEach((j, i) => {
+      if (j && this.jobs[i] === j) this.stop(i);
+    });
   }
 };
 
@@ -5559,7 +5556,7 @@ function situation(score, previous) {
   return "even";
 }
 var fade = (t) => (1 - Math.cos(Math.PI * clamp(t))) / 2;
-var release = {
+var release2 = {
   fist: 1050,
   wrist: 1050,
   shoulder: 930,
@@ -5602,7 +5599,7 @@ var Motion = class {
     const gesture = pose(this.type, this.event, t, age / 1e3);
     const enter = fade(age / (this.event === "good" ? 280 : 500));
     for (const key3 in rest) {
-      const leave2 = this.end ? 1 : fade((gestureMs - age) / (release[key3] || 740));
+      const leave2 = this.end ? 1 : fade((gestureMs - age) / (release2[key3] || 740));
       const start2 = this.previous?.[key3] ?? rest[key3];
       const upper = start2 + (gesture[key3] - start2) * enter;
       rest[key3] += (upper - rest[key3]) * leave2;
@@ -6202,7 +6199,7 @@ var outcomePending = false;
 var normalCpuMs = 9800;
 var hardCpuMs = 2e4;
 logEvent("startup", {
-  version: "0.11.2",
+  version: "0.11.3",
   isolated: globalThis.crossOriginIsolated,
   navigation: performance.getEntriesByType("navigation")[0]?.type
 });
@@ -6402,7 +6399,15 @@ function change(view) {
 }
 var remaining;
 var bookMarker;
+var standby;
+function takeStandby() {
+  const runners = standby;
+  standby = null;
+  return runners;
+}
 function leave(nextPage) {
+  if (nextPage !== "review" && nextPage !== "live")
+    takeStandby()?.forEach((r) => r.dispose());
   skipCut();
   document.querySelectorAll(".impact").forEach((e) => e.remove());
   clearTimeout(wheelTimer);
@@ -6421,7 +6426,7 @@ function leave(nextPage) {
   } else if (screen === "review" && analyst && game?.result) {
     const g = game;
     remaining = analyst;
-    remaining.pause();
+    remaining.pause(false);
     remaining.update = (_, done) => {
       if (done)
         archive(g).catch(() => notice("\u89E3\u6790\u7D50\u679C\u3092\u4FDD\u5B58\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F"));
@@ -6454,7 +6459,7 @@ function leave(nextPage) {
 }
 function filters() {
   return Object.fromEntries(
-    [...route].filter(([k2]) => ["tab", "book", "p"].includes(k2))
+    [...route].filter(([k]) => ["tab", "book", "p"].includes(k))
   );
 }
 async function routePage() {
@@ -6661,12 +6666,16 @@ async function resume(data) {
   $("table").dataset.rival = game.rival;
   $("name").textContent = person(game);
   if (moving && !actor) blink();
+  analyst = new LiveAnalyst(game, update, { ...analysisOptions, runners: takeStandby() });
+  if (!document.hidden) {
+    cpu.warm();
+    for (const runner of analyst.runners) runner.warm();
+  }
   if (intro && moving && !document.hidden) {
     render();
     await duel(data);
     if (game !== data || screen !== "live") return;
   }
-  analyst = new LiveAnalyst(game, update, analysisOptions);
   if (!data.cpuStyle) {
     data.cpuStyle = styleFor(data.rival);
     if (save() === false) return;
@@ -6803,8 +6812,7 @@ function play(move) {
   logEvent("live-position", { ply: index });
   if (save() !== false) {
     advance(since);
-    if (game.effects && !reduceMotion() && !document.hidden && ongoing())
-      moveEffect(move, record.position);
+    if (game.effects && !reduceMotion() && !document.hidden) moveEffect(move);
   }
 }
 function advance(since = performance.now()) {
@@ -6947,8 +6955,11 @@ async function cpuTurn(since) {
 async function finish(winner, reason) {
   if (!ongoing()) return;
   const token = ++epoch, g = game;
+  const revealAt = performance.now() + (reason === "\u8A70\u307F" ? 500 : 0);
   cpu.dispose();
-  analyst.pause();
+  analyst.pause(false);
+  standby = analyst.runners;
+  analyst.runners = [new Search(), new Search()];
   clearTimeout(saveTimer);
   saveTimer = null;
   g.finished = Date.now();
@@ -6964,6 +6975,8 @@ async function finish(winner, reason) {
     snapshot(g);
   } catch {
   }
+  $("table").inert = true;
+  drawBoard();
   outcomePending = true;
   try {
     await persistArchive(g);
@@ -6974,6 +6987,14 @@ async function finish(winner, reason) {
     outcomePending = false;
   }
   if (token !== epoch) return;
+  if (outcomeSaved && !document.hidden && standby) {
+    standby[0].warm(threadCount(navigator.hardwareConcurrency || 1, true));
+    standby[1].warm();
+  }
+  if (revealAt > performance.now())
+    await new Promise((resolve) => setTimeout(resolve, revealAt - performance.now()));
+  if (token !== epoch) return;
+  $("table").inert = false;
   const cut = outcomeSaved && g.effects && !reduceMotion() && !document.hidden;
   if (actor && winner && cut) {
     clearTimeout(flashTimer);
@@ -7092,14 +7113,14 @@ function reactToMove() {
   if (saveBlocked || cpuStatus) return;
   const mine = index % 2 === (game.side === "black" ? 1 : 0) ? index : index - 1;
   const verdict = grade(game, mine);
-  if (!game.effects || mine <= flashed || !verdict) return;
+  if (!game.effects || mine <= flashed || !verdict || verdict === "\u901A\u5E38\u624B") return;
   flashed = mine;
-  const mood = verdict === "\u60AA\u624B" ? "smile" : verdict === "\u7591\u554F\u624B" ? "" : "surprise";
+  const mood = isBad(verdict) ? "smile" : "";
   const stage = $("stage");
   stage.classList.remove("smile", "surprise");
   if (mood) {
     stage.classList.add(mood);
-    actor?.react(verdict === "\u597D\u624B");
+    actor?.react(false);
   }
   stage.dataset.verdict = verdict;
   $("last").textContent = verdict;
@@ -7194,7 +7215,7 @@ function openReview(data, ply) {
     })
   );
   reviewRecord = buildRecord(game);
-  analyst = new Analyst(game, update, analysisOptions);
+  analyst = new Analyst(game, update, { ...analysisOptions, runners: takeStandby() });
   seek(ply);
 }
 function centerMove(ply = index) {
@@ -7296,16 +7317,16 @@ function plot() {
     const s = positionValue(game, i);
     return s && value(s);
   });
-  const bad2 = [];
+  const bad = [];
   for (let i = 0; i <= n; i++) {
     if (scores[i] == null) continue;
     if (scores[i - 1] != null)
       line(x(i - 1), y(scores[i - 1]), x(i), y(scores[i]), "#61422a", 1.6);
     ctx.fillStyle = "#61422a";
     ctx.fillRect(x(i) - 1.3, y(scores[i]) - 1.3, 2.6, 2.6);
-    if (lost500(scores[i - 1], scores[i], i)) bad2.push(i);
+    if (isBad(grade(game, i))) bad.push(i);
   }
-  for (const i of bad2) {
+  for (const i of bad) {
     ctx.beginPath();
     ctx.arc(x(i), y(scores[i]), 3.6, 0, 2 * Math.PI);
     ctx.fillStyle = "#bf3523";
@@ -7314,12 +7335,12 @@ function plot() {
     ctx.lineWidth = 1;
     ctx.stroke();
   }
-  if (bad2.length && h > 100) {
+  if (bad.length && h > 100) {
     ctx.fillStyle = "#9e3624";
     ctx.textBaseline = "top";
-    ctx.fillText("\u25CF 500\u70B9\u4EE5\u4E0A\u306E\u640D\u5931", w - 6, 3);
+    ctx.fillText("\u25CF \u60AA\u624B\u30FB\u5927\u60AA\u624B", w - 6, 3);
   }
-  c.ariaLabel = "\u5148\u624B\u306E\u8A55\u4FA1\u5024\u30B0\u30E9\u30D5\u3002500\u70B9\u4EE5\u4E0A\u306E\u640D\u5931 " + (bad2.length ? bad2.join("\u3001") + "\u624B\u76EE" : "\u306A\u3057");
+  c.ariaLabel = "\u5148\u624B\u306E\u8A55\u4FA1\u5024\u30B0\u30E9\u30D5\u3002\u60AA\u624B\u30FB\u5927\u60AA\u624B " + (bad.length ? bad.join("\u3001") + "\u624B\u76EE" : "\u306A\u3057");
 }
 function scrub(e) {
   const rect = $("graph").getBoundingClientRect();
@@ -7332,7 +7353,8 @@ function scrub(e) {
 }
 $("graph").onpointerdown = (e) => {
   if (!e.isPrimary) return;
-  analyst.pause();
+  clearTimeout(wheelTimer);
+  analyst.paused = true;
   dragId = e.pointerId;
   $("graph").setPointerCapture(dragId);
   scrub(e);
@@ -7363,7 +7385,8 @@ function renderInfo() {
   $("scoreTitle").textContent = variation ? "\u5019\u88DC\uFF08\u5148\u624B\u57FA\u6E96\uFF09" : "\u5148\u624B\u306E\u8A55\u4FA1\u5024";
   $("score").textContent = bookStar() + format(shown);
   $("reviewAdvice").textContent = variation ? "\u8AAD\u307F\u7B4B\u3092\u4E00\u624B\u305A\u3064\u78BA\u304B\u3081\u3088\u3046\u3002" : advice(game, index, busy);
-  $("comment").textContent = grade(game, index);
+  const verdict = grade(game, index);
+  $("comment").textContent = verdict === "\u901A\u5E38\u624B" ? "" : verdict;
   $("pins").hidden = !game.marks.length;
   $("pins").textContent = "\u4ED8\u7B8B\u3078";
   pressed($("savePoint"), game.marks.includes(index));
@@ -7432,16 +7455,16 @@ function renderInfo() {
     b.ariaLabel = texts[0] + " \u5148\u624B\u306E\u8A55\u4FA1\u5024 " + format(row);
     lines2.append(b);
     if (i === selected) {
-      texts.forEach((text, k2) => {
+      texts.forEach((text, k) => {
         const cell = button(
           "",
-          "pvMove" + (k2 === 0 ? " preview" : ""),
-          () => preview(k2 + 1)
+          "pvMove" + (k === 0 ? " preview" : ""),
+          () => preview(k + 1)
         );
-        cell.ariaLabel = k2 + 1 + "\u624B\u76EE " + text;
+        cell.ariaLabel = k + 1 + "\u624B\u76EE " + text;
         cell.setAttribute(
           "aria-pressed",
-          !!variation && variation.step === k2 + 1
+          !!variation && variation.step === k + 1
         );
         cell.textContent = text;
         continuation.append(cell);
@@ -7877,7 +7900,7 @@ $("resign").onclick = () => {
   epoch++;
   cpuBookController?.abort();
   cpu.dispose();
-  analyst?.pause();
+  analyst?.pause(false);
   const cancel = () => {
     if (ongoing() && !document.hidden) {
       cpuStatus = "";
@@ -8015,6 +8038,7 @@ document.addEventListener("visibilitychange", () => {
     }
     analyst?.pause();
     remaining?.pause();
+    takeStandby()?.forEach((r) => r.dispose());
   } else if (analyst && (screen !== "live" || ongoing())) {
     if (screen === "live") {
       if (!saveBlocked && !$("confirmDialog").open) {

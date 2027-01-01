@@ -35,6 +35,7 @@ export function summary(g) {
     result,
     reason,
     length: g.moves.length,
+    judgmentRevision: 5,
     problems: mistakes(g).filter(p => p >= (g.startPly ?? 0)),
     marks: [...new Set(g.marks || [])].sort((a,b)=>a-b),
     ...(g.startPly == null ? {} : {startPly:g.startPly}),
@@ -58,7 +59,7 @@ export function pack(g) {
     const lines = [s, ...(s.lines?.slice(1) || [])];
     // Bits 5 and 6 mark a separate leading preview and a book entry.
     // 100/101 remain reserved for end positions.
-    words.push(lines.length | (s.stable ? 8 : 0) | (s.scoreStable ? 16 : 0) |
+    words.push(lines.length | (s.liveDone ? 256 : 0) | (s.stable ? 8 : 0) | (s.scoreStable ? 16 : 0) |
       (s.preview ? 32 : 0) | (s.book ? 64 : 0) | (s.partial ? 128 : 0));
     if (s.preview) lines.unshift(s.preview);
     for (const l of lines) {
@@ -113,6 +114,7 @@ export function unpack(raw) {
     scores[p] = { ...lines[0], lines, stable: !!(flag & 8) };
     if (preview) scores[p].preview = preview;
     if (flag & 64) scores[p].book = true;
+    if (flag & 256) scores[p].liveDone = true;
     if (flag & 128) scores[p].partial = true;
     if (flag & 16) scores[p].scoreStable = true;
   }
