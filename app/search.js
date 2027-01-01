@@ -1,3 +1,4 @@
+import { styledMove } from "./style-choice.js";
 import { logEvent } from "./diagnostics.js";
 // A Search belongs to a single game and a single analysis lane.
 let parallelUnavailable = false;
@@ -209,20 +210,21 @@ export const levels = [
   "五段",
   "六段",
 ];
-export function opponent(level) {
-  const nodes = [100, 250, 550, 1200, 3000, 8000, 24000, 90000, 0][level];
-  return {
-    count: level < 4 ? 4 : 1,
-    go: nodes ? "nodes " + nodes : "infinite",
-  };
+export function opponent(level, style = "best") {
+  const nodes =
+    level < 3
+      ? [100, 250, 550][level]
+      : (style === "best"
+          ? [3066, 3422, 3989, 4690, 5571, 6700]
+          : [3465, 3862, 4508, 5284, 6214, 7330])[level - 3];
+  return { count: level < 3 ? 4 : 2, go: "nodes " + nodes };
 }
-export function choose(rows, best, level) {
-  if (level >= 4 || rows.length < 2 || rows[0].unit === "mate") return best;
+export function choose(rows, best, level, style, p) {
+  if (level >= 3) return styledMove(rows, best, level, style, p);
+  if (rows.length < 2 || rows[0].unit === "mate") return best;
   const choices = rows.filter(
-    (r) =>
-      r.unit === "cp" && r.score >= rows[0].score - [320, 210, 120, 60][level],
+    (r) => r.unit === "cp" && r.score >= rows[0].score - [320, 210, 120][level],
   );
-  if (!choices.length || Math.random() < [0.3, 0.45, 0.6, 0.8][level])
-    return best;
+  if (!choices.length || Math.random() < [0.3, 0.45, 0.6][level]) return best;
   return choices[Math.floor(Math.random() * choices.length)].pv[0];
 }

@@ -1,3 +1,6 @@
+import { styleFor } from "./style-choice.js";
+import { duel, skipCut, moveEffect, resultCut } from "./cutin.js";
+let openingId;
 import { advice } from "./mentor.js";
 function pressed(el, on) {
   el.setAttribute("aria-pressed", String(!!on));
@@ -112,7 +115,7 @@ let game,
 const normalCpuMs = 9800,
   hardCpuMs = 20000;
 logEvent("startup", {
-  version: "0.10",
+  version: "0.11",
   isolated: globalThis.crossOriginIsolated,
   navigation: performance.getEntriesByType("navigation")[0]?.type,
 });
@@ -334,6 +337,8 @@ function change(view) {
 }
 let remaining, bookMarker;
 function leave(nextPage) {
+  skipCut();
+  document.querySelectorAll(".impact").forEach((e) => e.remove());
   clearTimeout(wheelTimer);
   clearTimeout(bookTimer);
   bookMarker?.controller?.abort();
@@ -414,7 +419,7 @@ async function routePage() {
     if (name === "setup") return setup(token);
     if (name === "live") {
       const data = restore();
-      if (data && !data.result) return resume(data);
+      if (data && !data.result) return await resume(data);
       return navigate("title", {}, true);
     }
     if (name === "archive" || name === "tasks" || name === "review") {
@@ -551,8 +556,10 @@ async function start() {
   }
   if (!saved || saved.result) {
     try {
+      openingId = crypto.randomUUID();
       snapshot({
-        id: crypto.randomUUID(),
+        id: openingId,
+        cpuStyle: styleFor(rival),
         side:
           side === "random" ? (Math.random() < 0.5 ? "black" : "white") : side,
         level: +$("level").value,
@@ -588,7 +595,9 @@ function blink() {
     2800 + Math.random() * 3100,
   );
 }
-function resume(data) {
+async function resume(data) {
+  const intro = openingId === data.id;
+  openingId = null;
   game = data;
   record = buildRecord(game);
   index = flashed = game.moves.length;
@@ -600,8 +609,18 @@ function resume(data) {
   $("table").dataset.rival = game.rival;
   $("name").textContent = person(game);
   if (moving && !actor) blink();
+
+  if (intro && moving && !document.hidden) {
+    render();
+    await duel(data);
+    if (game !== data || screen !== "live") return;
+  }
   analyst = new LiveAnalyst(game, update, analysisOptions);
-  advance();
+  if (!data.cpuStyle) {
+    data.cpuStyle = styleFor(data.rival);
+    if (save() === false) return;
+  }
+  if (!document.hidden) advance();
 }
 function select(from) {
   selection = from;
@@ -741,7 +760,11 @@ function play(move) {
   selection = null;
   options = [];
   logEvent("live-position", { ply: index });
-  if (save() !== false) advance(since);
+  if (save() !== false) {
+    advance(since);
+    if (game.effects && !reduceMotion() && !document.hidden && ongoing())
+      moveEffect(move, record.position);
+  }
 }
 function advance(since = performance.now()) {
   if (saveBlocked) return;
@@ -798,7 +821,7 @@ async function cpuTurn(since) {
   const decide = (start) =>
     new Promise((resolve) => {
       const settings = {
-        ...opponent(level),
+        ...opponent(level, game.cpuStyle),
         acceptMove,
         hardLimit: Math.max(1, hardCpuMs - (performance.now() - start)),
       };
@@ -810,7 +833,10 @@ async function cpuTurn(since) {
         positionCommand(index),
         settings,
         (rows, best) => {
-          const selected = choose(rows, best, level);
+          if (!valid()) return resolve(undefined);
+          const selected = base
+            ? best
+            : choose(rows, best, level, game.cpuStyle, p);
           resolve(
             acceptMove(selected)
               ? selected
@@ -899,20 +925,30 @@ async function finish(winner, reason) {
     outcomePending = false;
   }
   if (token !== epoch) return;
-  if (actor && winner) {
+  const cut = outcomeSaved && g.effects && !reduceMotion() && !document.hidden;
+  if (actor && winner && cut) {
     clearTimeout(flashTimer);
     $("table").inert = true;
     drawBoard();
     $("last").textContent = reason;
     delete $("stage").dataset.verdict;
     try {
-      await actor.outcome(winner !== g.side);
+      actor
+        .outcome(winner !== g.side)
+        ?.catch((e) => logEvent("pose-error", { message: String(e) }));
     } catch (e) {
       logEvent("outcome-animation-error", { message: String(e) });
     }
   }
   if (token !== epoch) return;
   drawBoard();
+  if (cut) {
+    await resultCut(g, actor && winner ? 850 : 0);
+    if (token !== epoch) return;
+    actor?.destroy();
+    actor = null;
+    dress($("backdrop"), g.rival, g.level);
+  }
   $("outcomeTitle").textContent = g.result;
   $("outcomeSummary").textContent =
     about(g) +
@@ -984,7 +1020,9 @@ function launch(startPly) {
         Object.entries(game.scores).filter(([p]) => +p <= startPly),
       );
     }
+    next.cpuStyle = styleFor(next.rival);
     snapshot(next);
+    openingId = next.id;
   } catch {
     if ($("outcome").open)
       $("outcomeSummary").textContent = "対局を開始できませんでした";
@@ -2038,6 +2076,7 @@ document.addEventListener("visibilitychange", () => {
   logEvent("visibility", { hidden: document.hidden });
   flushDiagnostics();
   if (document.hidden) {
+    skipCut();
     clearTimeout(wheelTimer);
     save();
     if (screen === "live" && ongoing()) {

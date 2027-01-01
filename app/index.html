@@ -13,20 +13,20 @@
     <link rel="apple-touch-icon" href="icon-192.png" />
     <link rel="stylesheet" href="style.css" />
     <link rel="stylesheet" href="dojo.css" />
+    <link rel="stylesheet" href="cutin.css" />
     <script type="module" src="main.js"></script>
   </head>
   <body>
     <main id="app">
       <section id="title" class="panel" hidden>
-        <img src="icon.svg" alt="" />
-        <h1>昇龍</h1>
+        <h1><img src="shoryu.webp" alt="昇龍" /></h1>
         <nav>
           <button data-go="setup" class="primary">対局</button
           ><button data-go="archive">解析</button
           ><button data-go="tasks">宿題</button>
           <button data-go="settings">設定</button>
         </nav>
-        <small id="appVersion">v0.10</small>
+        <small id="appVersion">v0.11</small>
       </section>
       <section id="setup" class="panel" hidden>
         <header>
@@ -71,7 +71,7 @@
         <div class="preferences">
           <h3>対局</h3>
           <label class="field" for="effects"
-            >キャラクター演出<input type="checkbox" id="effects" checked
+            >対局・キャラクター演出<input type="checkbox" id="effects" checked
           /></label>
           <h3>対局データ</h3>
           <div id="offline" role="status"></div>
