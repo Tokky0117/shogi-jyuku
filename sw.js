@@ -1,4 +1,4 @@
-const version = "jyuku-a1a8d6c09d0a07ea";
+const version = "jyuku-944bbb3ae1cbf0dc";
 const books = "jyuku-books-v3";
 const core = [
   "./",
@@ -12,6 +12,14 @@ const core = [
   "master.webp",
   "dojo.webp",
   "dojo.css",
+  "cutin.css",
+  "duel.webp",
+  "player.webp",
+  "victory.webp",
+  "defeat.webp",
+  "shoryu.webp",
+  "shippori.woff",
+  "shippori-license.txt",
   "wood.webp",
   "stone.webp",
   "icon-192.png",

@@ -1,0 +1,326 @@
+@font-face {
+  font-family: Shippori;
+  src: url(shippori.woff) format("woff");
+  font-weight: 700;
+  font-display: swap;
+}
+#app .panel,
+dialog {
+  --serif: Shippori, "Hiragino Mincho ProN", "Yu Mincho", serif;
+}
+#app #title h1 {
+  padding: 0;
+  margin: 0 auto 5cqh;
+}
+#title h1 img {
+  display: block;
+  width: min(89cqw, 56cqh, 520px);
+  height: auto;
+  box-shadow: none;
+  border-radius: 0;
+  filter: drop-shadow(0 3px 5px #120600);
+}
+@container (orientation:landscape) {
+  #app #title {
+    flex-direction: row;
+    gap: 4cqw;
+    width: 100%;
+    justify-content: center;
+    align-items: center;
+    padding: 0;
+  }
+  #app #title h1 {
+    margin: 0;
+  }
+  #title h1 img {
+    width: min(47cqw, 90cqh);
+  }
+}
+button.cutin,
+button.cutin:active:not(:disabled) {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  display: grid;
+  place-items: center;
+  background: #120c08;
+  touch-action: manipulation;
+  color: #fff4c5;
+  font:
+    700 16px Shippori,
+    var(--serif);
+  animation: curtain 0.22s var(--delay, 0s) both;
+}
+.cutArt {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  width: min(100vw, 62dvh);
+  height: 100%;
+  container-type: size;
+  background-size: 100% 100%;
+  background-position: center;
+}
+.cutin:has(.victory),
+.cutin:has(.defeat) {
+  animation: none;
+  background: transparent;
+}
+.cutArt:is(.victory, .defeat) {
+  animation: curtain 0.2s var(--delay) both;
+  box-shadow: 0 0 0 100vw #100c09;
+}
+.duel {
+  background-image: url(duel.webp);
+}
+.duelOpponent,
+.duelPlayer,
+.versus,
+.duelLabel,
+.winCount,
+.endReason,
+.tie {
+  position: absolute;
+  display: block;
+}
+.duelOpponent {
+  width: min(81cqw, 37.5cqh);
+  bottom: 50%;
+  left: -4%;
+  animation: enter 0.48s ease-out both;
+  mask-image: linear-gradient(black 85%, transparent);
+}
+.duelPlayer {
+  background: url(player.webp) bottom right/contain no-repeat;
+  bottom: 6%;
+  height: 41%;
+  width: 81%;
+  right: 0;
+  animation: enter 0.48s ease-out both;
+  --shift: 50%;
+  mask-image: linear-gradient(black 87%, transparent);
+}
+.versus {
+  inset: 41% 0 auto;
+  line-height: 17cqh;
+  font-family: Georgia, serif;
+  font-size: 25cqw;
+  transform: rotate(-10deg) skew(-13deg);
+  color: #ffdf7a;
+  text-shadow:
+    1px 2px #a65310,
+    0 0 10px #fc7803;
+  animation: strike 0.3s 0.32s both;
+}
+.versus:before {
+  content: "";
+  position: absolute;
+  inset: 16% 0;
+  background: #140b07ef;
+  clip-path: polygon(
+    0 30%,
+    35% 10%,
+    21% 7%,
+    97% 0,
+    89% 15%,
+    100% 10%,
+    90% 45%,
+    100% 66%,
+    52% 94%,
+    8% 100%,
+    17% 85%,
+    0 88%,
+    6% 58%
+  );
+  z-index: -1;
+}
+.duelLabel {
+  left: 5%;
+  top: max(2.7%, env(safe-area-inset-top));
+  width: 52cqw;
+  height: 9.3cqh;
+  border: 1px solid #ffda76;
+  border-radius: 8px;
+  box-shadow:
+    inset 0 0 0 2px #4a250d,
+    inset 0 0 0 3px #c69241,
+    0 3px 8px #16070199;
+  background: linear-gradient(#221813, #080709);
+  display: grid;
+  grid-template-rows: 55% 45%;
+  align-items: center;
+  padding: 1cqh 4cqw;
+  font-size: min(5cqw, 2.7cqh);
+  white-space: nowrap;
+}
+.duelLabel + .duelLabel {
+  top: auto;
+  bottom: max(2.7%, env(safe-area-inset-bottom));
+}
+.duelName {
+  font-size: 1.26em;
+  line-height: 1.24;
+  border-bottom: 1px solid #d9a652;
+}
+.duelLabel :is(.sente, .gote):before {
+  content: "";
+  display: inline-block;
+  vertical-align: -0.06em;
+  width: 0.85em;
+  height: 0.98em;
+  background: #ffc94b;
+  margin-right: 0.5em;
+  clip-path: polygon(50% 0, 87% 14%, 100% 100%, 0 100%, 13% 14%);
+}
+.gote:before {
+  transform: rotate(180deg);
+}
+.winCount {
+  left: 104%;
+  width: 38cqw;
+  top: 18%;
+  font-size: 1.12em;
+  line-height: 5.8cqh;
+  transform: rotate(-7deg);
+  background: radial-gradient(ellipse, #8c100b 45%, transparent 72%);
+  text-shadow: 0 2px #351000;
+  color: #ffd978;
+}
+.victory {
+  background-image: url(victory.webp);
+}
+.defeat {
+  background-image: url(defeat.webp);
+}
+.draw {
+  background:
+    linear-gradient(#120e11bb, #180a03bb),
+    url(dojo.webp) center/cover;
+}
+.tie {
+  width: 100%;
+  top: 40%;
+  font-size: 17cqw;
+}
+.endReason {
+  top: 73%;
+  left: 0;
+  width: 100%;
+  height: 7%;
+  background: #160f09;
+  display: grid;
+  place-items: center;
+  font-size: 6.3cqw;
+  letter-spacing: 0.12em;
+  border-block: 1px solid #ebbf6380;
+}
+.defeat .endReason {
+  background: #11131a;
+  color: #f4f5ff;
+  border-color: #8794ae;
+}
+@keyframes curtain {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes enter {
+  from {
+    opacity: 0;
+    translate: var(--shift, -50%) 0;
+  }
+}
+@keyframes strike {
+  from {
+    opacity: 0;
+    scale: 1.65;
+  }
+}
+.impact {
+  position: fixed;
+  z-index: 5;
+  pointer-events: none;
+}
+.impact:before,
+.spark,
+.checkWord {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+}
+.impact.land:before,
+.impact.capture:before {
+  inset: 55% 0 0;
+  border: 2px solid #fff8db;
+  border-radius: 50%;
+  box-shadow: 0 0 6px #ff9d00;
+  animation: ripple 0.16s both;
+}
+.impact.capture:before {
+  inset: 0;
+  animation-duration: 0.25s;
+}
+.spark {
+  top: 50%;
+  left: 48%;
+  width: 9%;
+  height: 16%;
+  background: #fff0a2;
+  box-shadow: 0 0 3px 2px #ff9400;
+}
+.impact.promote:before {
+  inset: -100% 0 0;
+  background: linear-gradient(transparent, #ffef7d7a 92%, #fff);
+  border-bottom: 2px solid #ffda53;
+  animation: shine 0.35s both;
+}
+.impact.check:before {
+  inset: 40% -85%;
+  transform: rotate(-32deg);
+  background: #c31d0c;
+  box-shadow: 0 0 6px #fd361e;
+  animation: shine 0.58s both;
+}
+.checkWord {
+  color: #981706;
+  font:
+    700 1em Shippori,
+    var(--serif);
+  white-space: nowrap;
+  text-shadow:
+    0 0 3px white,
+    0 0 6px #fff,
+    0 0 9px #ffd999;
+  animation: shine 0.6s both;
+}
+@keyframes ripple {
+  from {
+    scale: 0.4;
+  }
+  to {
+    scale: 1.65;
+    opacity: 0;
+  }
+}
+@keyframes shine {
+  0% {
+    scale: 0.4;
+    opacity: 0;
+  }
+  25%,
+  60% {
+    scale: 1;
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}

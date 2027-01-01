@@ -1,231 +1,3 @@
-// app/judgment.js
-var spread = 2;
-var k = 600;
-var questionable = 5;
-var bad = 12;
-var near = 1;
-var gap = 5;
-var expected = (score) => 100 / (1 + Math.exp(-score / k));
-var mate = (r) => r?.unit === "mate" || r?.unit === "end";
-var validBookValue = (r) => r?.unit === "cp" && Number.isInteger(r.score) && Math.abs(r.score) < 3e4;
-var validBookSet = (s) => {
-  const lines2 = s?.lines || [];
-  return !!s?.book && !s.partial && lines2.length > 0 && validBookValue(s) && lines2.every((r) => validBookValue(r) && r.pv?.[0] && !r.bound) && new Set(lines2.map((r) => r.pv[0])).size === lines2.length && lines2[0].score === s.score && lines2[0].pv[0] === s.pv?.[0];
-};
-var complete = (r) => r?.score != null && Number.isFinite(r.score) && !r.bound && (r.unit === "cp" || mate(r) && r.score !== 0) && (!r.book || validBookValue(r));
-var settled = (r) => complete(r) && !r.inherited && (r.unit === "end" || validBookSet(r) || !r.book && !r.partial && r.stable && r.depth >= 12 && !!r.pv?.[0]);
-function positionValue(g, ply) {
-  const direct = g.scores[ply];
-  const row = direct?.preview || direct;
-  if (complete(row) && (!direct?.book || validBookSet(direct)))
-    return direct?.preview ? { ...row, partial: true } : row;
-  const inherited = g.inherited?.[ply];
-  return complete(inherited) ? { ...inherited, inherited: true } : void 0;
-}
-function reuseCandidateValue(g, ply) {
-  if (ply < 1 || ply > g.moves.length || complete(g.scores[ply]) && (!g.scores[ply].book || validBookSet(g.scores[ply]))) return false;
-  const before = g.scores[ply - 1];
-  if (!complete(before) || before?.unit === "end" || before.book && !validBookSet(before)) return false;
-  const row = (before.lines || [before]).find((r) => r.pv?.[0] === g.moves[ply - 1] && complete(r) && r.depth === before.depth);
-  if (!row) return false;
-  const inherited = {
-    unit: row.unit,
-    score: row.unit === "mate" ? Math.sign(row.score) : row.score,
-    depth: row.depth,
-    book: !!before.book,
-    stable: !!before.stable
-  };
-  g.inherited ??= {};
-  if (JSON.stringify(g.inherited[ply]) === JSON.stringify(inherited)) return false;
-  g.inherited[ply] = inherited;
-  return true;
-}
-function recapture(moves, p) {
-  if (p < 2) return false;
-  const previous = moves[p - 2], to = moves[p - 1].slice(2, 4);
-  if (previous[1] === "*" || previous.slice(2, 4) !== to) return false;
-  for (let j = p - 3; j >= 0; j--) {
-    if (moves[j].slice(2, 4) === to) return true;
-    if (moves[j].slice(0, 2) === to) return false;
-  }
-  return "acgi".includes(to[1]) || /^[28][bh]$/.test(to);
-}
-function judge(g, p) {
-  if (p < 1 || p > g.moves.length || p % 2 !== (g.side === "black" ? 1 : 0))
-    return;
-  const sign = g.side === "black" ? 1 : -1;
-  const move = g.moves[p - 1], before = g.scores[p - 1], after = positionValue(g, p);
-  const result = {
-    matched: before?.pv?.[0] === move,
-    pending: true,
-    label: ""
-  };
-  if (before?.partial || before?.book && !validBookSet(before)) return result;
-  if (!complete(before) || before.unit === "end") return result;
-  const lines2 = before.lines?.length ? before.lines : [before];
-  const same = lines2.find((r) => r.pv?.[0] === move);
-  const played = after?.unit === "end" ? after : same || after;
-  if (!complete(played)) return result;
-  const valid = lines2.every(
-    (r) => complete(r) && !r.bound && r.depth === before.depth && r.pv?.[0]
-  ) && new Set(lines2.map((r) => r.pv[0])).size === lines2.length;
-  const withinDepth = !!(before.book || after?.book || Math.abs(before.depth - after?.depth) <= 6);
-  const comparable = played === same || settled(after) && (after.unit === "end" || withinDepth);
-  let ready = valid && settled(before) && comparable;
-  const points = (r) => expected(sign * r.score);
-  let candidate = "";
-  if (mate(before) || mate(played)) {
-    const from = mate(before) ? Math.sign(sign * before.score) : 0;
-    const to = mate(played) ? Math.sign(sign * played.score) : 0;
-    if (from < to || mate(before) && !from || mate(played) && !to)
-      return result;
-    result.loss = from > to ? 100 : 0;
-    if (from > to) {
-      candidate = "\u60AA\u624B";
-      result.reason = to === -1 ? "\u8A70\u307F\u3092\u8A31\u3057\u305F" : "\u8A70\u307F\u3092\u9003\u3057\u305F";
-    }
-  } else {
-    const delta = result.loss = points(before) - points(played);
-    if (delta < -3) return result;
-    if (!same && valid && withinDepth && delta >= bad + 2 * spread + near && [before, after].every(
-      (r) => r && !r.inherited && (validBookSet(r) || r.scoreStable && !r.bound && r.depth >= 14 && r.pv?.[0])
-    ))
-      ready = true;
-    const second = lines2[1];
-    const lead = second?.unit === "cp" ? points(before) - points(second) : 0;
-    result.borderline = [questionable, bad].some((x) => Math.abs(x - delta) <= near) || !!second && Math.abs(lead - gap) <= near && delta <= near;
-    if (delta >= bad) candidate = "\u60AA\u624B";
-    else if (delta >= questionable) candidate = "\u7591\u554F\u624B";
-    else if (Math.abs(delta) <= near && second && lead >= gap && !recapture(g.moves, p))
-      candidate = "\u597D\u624B";
-  }
-  result.pending = !ready;
-  result.candidate = candidate;
-  if (ready) result.label = candidate;
-  return result;
-}
-var grade = (g, p) => judge(g, p)?.label || "";
-function mistakes(g) {
-  const points = [];
-  for (let p = 1; p <= g.moves.length; p++)
-    if (grade(g, p) === "\u60AA\u624B") points.push(p - 1);
-  return points;
-}
-
-// app/mentor.js
-function advice(g, ply, busy = false) {
-  if (busy) return "\u3057\u3070\u3057\u304A\u5F85\u3061\u3092";
-  const current = g.scores[ply];
-  if (current?.preview || !settled(current)) return "\u307E\u3060\u5224\u65AD\u306F\u4FDD\u7559\u3060\u306A\u3002";
-  if (current.unit === "end") return current.text || "\u7D42\u5C40\u3060\u306A\u3002";
-  const sign = g.side === "black" ? 1 : -1;
-  const mine = ply % 2 === 0 === (sign === 1);
-  const score = current.score * sign;
-  if (current.unit === "mate") {
-    if (mine && score > 0) return "\u8A70\u3093\u3067\u3044\u308B\u306A\u3002";
-    if (!mine && score < 0 && ply) return "\u8A70\u307F\u304C\u898B\u3048\u3066\u3044\u306A\u3044\u306E\u304B\uFF1F";
-    return score > 0 ? "\u3053\u3061\u3089\u306B\u8A70\u307F\u7B4B\u304C\u3042\u308B\u306A\u3002" : "\u76F8\u624B\u306B\u8A70\u307F\u7B4B\u304C\u3042\u308B\u306A\u3002";
-  }
-  if (!mine && ply > 0) {
-    const before = g.scores[ply - 1];
-    if (settled(before) && !before.preview && before.unit === "cp" && before.pv?.[0] === g.moves[ply - 1] && score - sign * before.score >= 100)
-      return "\u60AA\u304F\u306A\u3044\u624B\u3060\u306A\u3002";
-    const judgment = grade(g, ply);
-    if (judgment === "\u60AA\u624B") return "\u7518\u3048\u305F\u624B\u3060\u306A\u3002";
-    if (judgment === "\u7591\u554F\u624B") return "\u3044\u307E\u3044\u3061\u306A\u624B\u3060\u306A\u3002";
-  }
-  if (score >= 1e3) return "\u3053\u308C\u306F\u52DD\u3061\u5207\u3089\u306A\u3044\u3068\u3044\u3051\u306A\u3044\u306A\u3002";
-  if (score >= 300) return "\u307E\u3060\u6CB9\u65AD\u3067\u304D\u306A\u3044\u306A\u3002";
-  if (score <= -1e3) return "\u3053\u308C\u306F\u53B3\u3057\u3044\u306A\u3002";
-  if (score <= -300) return "\u72B6\u6CC1\u304C\u826F\u304F\u306A\u3044\u306A\u3002";
-  return "\u307E\u305A\u307E\u305A\u306E\u5C40\u9762\u3060\u306A";
-}
-
-// app/diagnostics.js
-var key = "jyuku:diagnostics";
-var events = [];
-try {
-  events = JSON.parse(localStorage.getItem(key) || "[]");
-  if (!Array.isArray(events)) events = [];
-} catch {
-}
-var timer;
-function logEvent(event, detail = {}) {
-  events.push({ at: (/* @__PURE__ */ new Date()).toISOString(), event, ...detail });
-  events = events.slice(-250);
-  if (!timer) timer = setTimeout(flushDiagnostics, 750);
-}
-function flushDiagnostics() {
-  clearTimeout(timer);
-  timer = null;
-  try {
-    localStorage.setItem(key, JSON.stringify(events));
-  } catch {
-  }
-}
-function diagnosticText() {
-  return JSON.stringify(
-    { app: "v0.10", userAgent: navigator.userAgent, events },
-    null,
-    2
-  );
-}
-
-// app/results.js
-var materials = [
-  "hinoki",
-  "kaya",
-  "marble",
-  "lacquer",
-  "kaya",
-  "hinoki",
-  "lacquer",
-  "marble"
-];
-function periodStart(months, now = /* @__PURE__ */ new Date()) {
-  if (!months) return -Infinity;
-  const d = new Date(now.getFullYear(), now.getMonth() - months, 1);
-  const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
-  d.setDate(Math.min(now.getDate(), last));
-  return d.getTime();
-}
-function tally(rows) {
-  const wins = rows.filter((g) => g.result === "\u52DD\u3061").length;
-  const losses = rows.filter((g) => g.result === "\u8CA0\u3051").length;
-  return {
-    wins,
-    losses,
-    draws: rows.length - wins - losses,
-    rate: wins + losses ? Math.round(100 * wins / (wins + losses)) + "%" : "\u2014"
-  };
-}
-function results(rows, months = 0, now = /* @__PURE__ */ new Date()) {
-  const since = periodStart(months, now);
-  const sorted = rows.filter((g) => g.startPly == null && g.finished <= +now).sort((a, b) => a.finished - b.finished || a.id.localeCompare(b.id));
-  let rating = 1500, start2 = 1500;
-  const games = [], trend = [];
-  for (const g of sorted) {
-    const cpu2 = 1500 + 100 * (g.level - 3);
-    const actual = g.result === "\u52DD\u3061" ? 1 : g.result === "\u8CA0\u3051" ? 0 : 0.5;
-    rating += 32 * (actual - 1 / (1 + 10 ** ((cpu2 - rating) / 400)));
-    if (g.finished < since) start2 = rating;
-    else {
-      games.push(g);
-      trend.push(Math.round(rating));
-    }
-  }
-  return {
-    games,
-    trend: [Math.round(start2), ...trend],
-    rating: Math.round(rating),
-    change: Math.round(rating) - Math.round(start2),
-    ...tally(games)
-  };
-}
-function lost500(before, after, ply) {
-  return before != null && after != null && (before - after) * (ply % 2 ? 1 : -1) >= 500;
-}
-
 // node_modules/tsshogi/dist/esm/helpers/time.mjs
 function millisecondsToHHMMSS(ms) {
   return secondsToHHMMSS(Math.floor(ms / 1e3));
@@ -4121,6 +3893,388 @@ var RecordFormatType;
   RecordFormatType2[RecordFormatType2["USEN"] = 6] = "USEN";
 })(RecordFormatType || (RecordFormatType = {}));
 
+// app/style-choice.js
+var styles = ["best", "attack", "defense"];
+function styleFor(id, random = Math.random) {
+  return id === 7 ? styles[Math.floor(random() * 3)] : ["best", "attack", "defense", "best", "attack", "defense", "attack"][id] ?? "best";
+}
+var values = {
+  pawn: 90,
+  lance: 315,
+  knight: 405,
+  silver: 495,
+  gold: 540,
+  bishop: 855,
+  rook: 990,
+  promPawn: 540,
+  promLance: 540,
+  promKnight: 540,
+  promSilver: 540,
+  horse: 945,
+  dragon: 1395
+};
+var power = (n) => n ? (6365 - 5341 * 0.8525 ** (n - 1)) / 1024 : 0;
+var attack = (n) => [0, 0.0276, 0.0298][Math.min(2, n)];
+var guard = (n) => [0, 81e-4, 0.0105][Math.min(2, n)];
+function styleScore(position, usi, style) {
+  const p = position.clone(), us = p.color, move = p.createMoveByUSI(usi);
+  if (!move || !p.isValidMove(move) || !p.doMove(move)) return NaN;
+  const offensive = style === "attack";
+  const king = p.board.findKing(offensive ? reverseColor(us) : us);
+  if (!king) return NaN;
+  let total = 0;
+  for (const sq2 of Square.all) {
+    let u = 0, v = 0;
+    for (const from of p.listAttackers(sq2)) {
+      if (p.board.at(from).color === us) u++;
+      else v++;
+    }
+    const distance = Math.max(Math.abs(sq2.x - king.x), Math.abs(sq2.y - king.y));
+    total += (offensive ? 92 * power(u) - 83 * power(v) : 83 * power(u) - 92 * power(v)) / (1 + distance);
+    const piece = p.board.at(sq2);
+    if (!piece || piece.type === "king") continue;
+    if (offensive && piece.color !== us)
+      total += values[piece.type] * (attack(u) - guard(v));
+    if (!offensive && piece.color === us)
+      total += values[piece.type] * (guard(u) - attack(v));
+  }
+  return total;
+}
+var win = (e) => 100 / (1 + Math.exp(-e / 600));
+function withinBudget(level, first, gap2) {
+  const a = [150, 130, 110, 90, 70, 50][level - 3], x = Math.min(Math.abs(first), 2e3);
+  return gap2 > 0 && win(x) - win(x - gap2) < win(0) - win(-a);
+}
+function styledMove(rows, best, level, style, p) {
+  if (!p || !["attack", "defense"].includes(style) || rows.length !== 2)
+    return best;
+  const [a, b] = rows;
+  if (!rows.every(
+    (r, i) => r?.rank === i + 1 && r.unit === "cp" && !r.bound && Number.isInteger(r.score) && r.depth > 0 && r.pv?.[0]
+  ) || a.depth !== b.depth || a.pv[0] !== best || b.pv[0] === best)
+    return best;
+  const gap2 = a.score - b.score;
+  if (!withinBudget(level, a.score, gap2)) return best;
+  const diff = styleScore(p, b.pv[0], style) - styleScore(p, best, style);
+  return gap2 < 5 * Math.max(0, diff) ? b.pv[0] : best;
+}
+
+// app/strategies.js
+var strategies = {
+  yagura: "\u77E2\u5009",
+  kakugawari: "\u89D2\u63DB\u308F\u308A",
+  aigakari: "\u76F8\u639B\u304B\u308A",
+  yokofu: "\u6A2A\u6B69\u53D6\u308A",
+  fourth: "\u56DB\u9593\u98DB\u8ECA",
+  third: "\u4E09\u9593\u98DB\u8ECA",
+  central: "\u4E2D\u98DB\u8ECA",
+  opposite: "\u5411\u304B\u3044\u98DB\u8ECA",
+  surprise: "\u9B3C\u6BBA\u3057"
+};
+var lines = {
+  yagura: [
+    "7g7f 8c8d 6i7h 3c3d 7i6h 4a3b 6g6f 7a6b 5g5f 5c5d 6h7g 6a5b 2g2f 4c4d 3i4h",
+    "7g7f 3c3d 6g6f 8c8d 7i6h 4a3b 6i7h 7a6b",
+    "2g2f 3c3d 7g7f 4c4d 2f2e 2b3c 3i4h 3a2b 5g5f 4a3b"
+  ],
+  kakugawari: [
+    "2g2f 8c8d 2f2e 8d8e 7g7f 4a3b 8h7g 3c3d 7i6h 2b7g+ 6h7g 3a2b 6i7h 2b3c",
+    "2g2f 3c3d 7g7f 8c8d 2f2e 8d8e 8h7g 4a3b 7i6h 2b7g+ 6h7g",
+    "7g7f 8c8d 2g2f 3c3d 2f2e 8d8e 8h7g 4a3b 7i6h 2b7g+ 6h7g",
+    "7g7f 3c3d 2g2f 8c8d 2f2e 8d8e 8h7g 4a3b"
+  ],
+  aigakari: [
+    "2g2f 8c8d 2f2e 8d8e 6i7h 4a3b 3i3h 7a7b 9g9f 9c9d 2e2d 2c2d 2h2d P*2c 2d2f",
+    "2g2f 8c8d 6i7h 4a3b 2f2e 8d8e 3i3h",
+    "2g2f 8c8d 2f2e 4a3b 6i7h 8d8e 3i3h",
+    "7g7f 8c8d 2g2f 8d8e 6i7h 4a3b"
+  ],
+  yokofu: [
+    "7g7f 3c3d 2g2f 8c8d 2f2e 8d8e 6i7h 4a3b 2e2d 2c2d 2h2d 8e8f 8g8f 8b8f 2d3d 2b3c",
+    "2g2f 3c3d 7g7f 8c8d 2f2e 8d8e 6i7h 4a3b",
+    "2g2f 8c8d 2f2e 8d8e 7g7f 3c3d 6i7h 4a3b",
+    "7g7f 8c8d 2g2f 3c3d 2f2e 8d8e 6i7h 4a3b"
+  ]
+};
+var replies = [
+  "3c3d 8c8d 8d8e 7a6b 5c5d 5a4b 4b3b",
+  "8c8d 8d8e 3c3d 7a6b 5c5d 5a4b 4b3b",
+  "8c8d 3c3d 8d8e 7a6b 5c5d 5a4b 4b3b",
+  "3c3d 8c8d 7a6b 5a4b 5c5d 4b3b 2b3c",
+  "3c3d 4c4d 3a4b 4b4c 8b4b 5a6b 6b7b",
+  "3c3d 8c8d 5a4b 4b3b 7a6b 5c5d 2b3c"
+];
+function rotate(move) {
+  return move.replace(
+    /[1-9a-i]/g,
+    (c) => c <= "9" ? String(10 - Number(c)) : String.fromCharCode(202 - c.charCodeAt(0))
+  );
+}
+for (const [id, rook] of Object.entries({
+  fourth: "6",
+  third: "7",
+  central: "5",
+  opposite: "8"
+})) {
+  lines[id] = [];
+  for (const response of replies) {
+    const ours = ("7g7f 6g6f 8h7g 2h" + rook + "h 5i4h 4h3h 3h2h").split(" ");
+    const theirs = response.split(" ");
+    lines[id].push(ours.flatMap((m, i) => [m, theirs[i]]).join(" "));
+    lines[id].push(
+      ours.flatMap((m, i) => [rotate(theirs[i]), rotate(m)]).join(" ")
+    );
+  }
+}
+var traps = [
+  "7g7f 3c3d 8i7g 8c8d 7g6e 8d8e 7f7e 8e8f 7e7d",
+  "7g7f 8c8d 8i7g 3c3d 7g6e 8d8e 7f7e",
+  "7g7f 8c8d 8i7g 8d8e 7g6e"
+];
+lines.surprise = [...traps];
+for (const start2 of ["7g7f", "2g2f"]) {
+  const reply = start2 === "7g7f" ? "2g2f" : "7g7f";
+  for (const third of ["2f2e", "6i7h", "4i5h"])
+    lines.surprise.push(
+      [start2, "3c3d", reply, "2a3c", third, "3c4e"].join(" ")
+    );
+}
+
+// app/rivals.js
+var rivals = [
+  ["\u6FAA", "\u632F\u308A\u98DB\u8ECA\u30D0\u30E9\u30F3\u30B9\u6D3E", "fourth"],
+  ["\u96BC", "\u5C45\u98DB\u8ECA\u6025\u6226\u6D3E", "yokofu"],
+  ["\u96EA", "\u632F\u308A\u98DB\u8ECA\u6301\u4E45\u6226\u6D3E", "opposite"],
+  ["\u5F8B", "\u5C45\u98DB\u8ECA\u30D0\u30E9\u30F3\u30B9\u6D3E", "kakugawari"],
+  ["\u831C", "\u632F\u308A\u98DB\u8ECA\u6025\u6226\u6D3E", "third"],
+  ["\u5B97\u7384", "\u5C45\u98DB\u8ECA\u6301\u4E45\u6226\u6D3E", "yagura"],
+  ["\u7D2B\u4E43", "\u5947\u8972\u578B", "surprise"],
+  ["\u60A0", "\u30AA\u30FC\u30EB\u30E9\u30A6\u30F3\u30C0\u30FC", null]
+];
+function opening(id) {
+  const choices = Object.keys(strategies).filter((k2) => k2 !== "surprise");
+  return rivals[id][2] || choices[Math.floor(Math.random() * choices.length)];
+}
+var fabrics = [
+  "#705852",
+  "#405c54",
+  "#3e5678",
+  "#284843",
+  "#5a3757",
+  "#913b30",
+  "#283556",
+  "#252532",
+  "#302337"
+];
+var seams = [
+  "#c7afa0",
+  "#a3cabf",
+  "#c3d7e3",
+  "#c19750",
+  "#e9ca95",
+  "#edbb62",
+  "#c3d2eb",
+  "#ebce89",
+  "#f1c65d"
+];
+function haori(id, n) {
+  const x = [53, 51, 50, 51, 52, 49, 50, 51][id];
+  const dx = n % 3, length = 13 + dx * 2 + Math.floor(n / 3) * 2;
+  const gold = seams[n], cloth = fabrics[n];
+  const sides = [0, 1].map((mirror) => {
+    const edge = length - 6;
+    return '<g transform="translate(' + x + " 0) scale(" + (mirror ? -1 : 1) + ' 1)"><path fill="' + cloth + '" stroke="#211f28" stroke-width=".45" d="M-16 68 Q-20 71 -34 76 Q-42 79 -47 101 H-' + edge + ' L-13 84Z"/><path d="M-16 69 Q-19 82 -' + length + ' 101" fill="none" stroke="' + gold + '" stroke-width="' + (1 + dx * 0.4) + '"/>' + (n > 2 ? '<path d="M-20 72 Q-23 86 -' + (length + 4) + ' 101" fill="none" stroke="' + gold + '" stroke-width=".55"/>' : "") + (n > 4 ? '<path d="M-44 96 L-33 85 -22 96 -33 107 Z M-41 96 L-33 88 -25 96 -33 104 Z" fill="none" stroke="' + gold + '" stroke-width=".65"/>' : "") + (dx === 2 ? '<circle cx="-31" cy="83" r="2.6" fill="' + gold + '"/>' : "") + "</g>";
+  }).join("");
+  return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" aria-hidden="true">' + sides + '<path d="M' + (x - 17) + " 88 Q" + x + " 96 " + (x + 17) + ' 88" stroke="' + gold + '" fill="none" stroke-width="1.25"/><circle cx="' + x + '" cy="92" r="' + (1.5 + n / 5) + '" fill="' + gold + '"/></svg>';
+}
+function dress(target, id, rank) {
+  if (!rivals[id]) {
+    target.replaceChildren();
+    return;
+  }
+  const portrait = document.createElement("div");
+  portrait.className = "actor sheet" + (id < 4 ? 1 : 2);
+  portrait.style.setProperty("--col", id % 4 * 100 / 3 + "%");
+  portrait.setAttribute("aria-hidden", "true");
+  portrait.innerHTML = haori(id, rank);
+  target.replaceChildren(portrait);
+  parts(id).then(({ mask: src }) => {
+    portrait.style.setProperty("--mask", "url(" + src + ")");
+  }).catch(() => masks.delete(id));
+}
+var masks = /* @__PURE__ */ new Map();
+function parts(id) {
+  if (!masks.has(id)) masks.set(id, silhouette(id));
+  return masks.get(id);
+}
+async function silhouette(id) {
+  const sprite = new Image();
+  sprite.src = "opponents" + (id < 4 ? 1 : 2) + ".webp";
+  await sprite.decode();
+  const canvas = document.createElement("canvas"), w = canvas.width = 312;
+  canvas.height = w * 4;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  const size2 = sprite.naturalWidth / 4;
+  for (let y = 0; y < 4; y++) {
+    let visit = function(i) {
+      const p = i * 4;
+      if (data[p + 3] && data[p] > 232 && data[p + 1] > 226 && data[p + 2] > 211) {
+        data[p + 3] = 0;
+        queue.push(i);
+      }
+    };
+    ctx.drawImage(
+      sprite,
+      size2 * (id % 4) + 1,
+      size2 * y + 1,
+      size2 - 2,
+      size2 - 2,
+      0,
+      y * w,
+      w,
+      w
+    );
+    const img = ctx.getImageData(0, y * w, w, w), data = img.data;
+    const queue = [];
+    for (let k2 = 0; k2 < w; k2++) {
+      visit(k2);
+      visit(w * k2);
+      visit(w * k2 + w - 1);
+    }
+    while (queue.length) {
+      const i = queue.pop();
+      if (i % w) visit(i - 1);
+      if ((i + 1) % w) visit(i + 1);
+      if (i >= w) visit(i - w);
+      if (i < w * w - w) visit(i + w);
+    }
+    ctx.putImageData(img, 0, y * w);
+  }
+  const mask = document.createElement("canvas");
+  mask.width = w;
+  mask.height = w * 4;
+  const alpha = mask.getContext("2d");
+  alpha.drawImage(canvas, 0, 0);
+  alpha.globalCompositeOperation = "source-in";
+  alpha.fillStyle = "white";
+  alpha.fillRect(0, 0, w, w * 4);
+  return { canvas, mask: mask.toDataURL() };
+}
+
+// app/judgment.js
+var spread = 2;
+var k = 600;
+var questionable = 5;
+var bad = 12;
+var near = 1;
+var gap = 5;
+var expected = (score) => 100 / (1 + Math.exp(-score / k));
+var mate = (r) => r?.unit === "mate" || r?.unit === "end";
+var validBookValue = (r) => r?.unit === "cp" && Number.isInteger(r.score) && Math.abs(r.score) < 3e4;
+var validBookSet = (s) => {
+  const lines2 = s?.lines || [];
+  return !!s?.book && !s.partial && lines2.length > 0 && validBookValue(s) && lines2.every((r) => validBookValue(r) && r.pv?.[0] && !r.bound) && new Set(lines2.map((r) => r.pv[0])).size === lines2.length && lines2[0].score === s.score && lines2[0].pv[0] === s.pv?.[0];
+};
+var complete = (r) => r?.score != null && Number.isFinite(r.score) && !r.bound && (r.unit === "cp" || mate(r) && r.score !== 0) && (!r.book || validBookValue(r));
+var settled = (r) => complete(r) && !r.inherited && (r.unit === "end" || validBookSet(r) || !r.book && !r.partial && r.stable && r.depth >= 12 && !!r.pv?.[0]);
+function positionValue(g, ply) {
+  const direct = g.scores[ply];
+  const row = direct?.preview || direct;
+  if (complete(row) && (!direct?.book || validBookSet(direct)))
+    return direct?.preview ? { ...row, partial: true } : row;
+  const inherited = g.inherited?.[ply];
+  return complete(inherited) ? { ...inherited, inherited: true } : void 0;
+}
+function reuseCandidateValue(g, ply) {
+  if (ply < 1 || ply > g.moves.length || complete(g.scores[ply]) && (!g.scores[ply].book || validBookSet(g.scores[ply]))) return false;
+  const before = g.scores[ply - 1];
+  if (!complete(before) || before?.unit === "end" || before.book && !validBookSet(before)) return false;
+  const row = (before.lines || [before]).find((r) => r.pv?.[0] === g.moves[ply - 1] && complete(r) && r.depth === before.depth);
+  if (!row) return false;
+  const inherited = {
+    unit: row.unit,
+    score: row.unit === "mate" ? Math.sign(row.score) : row.score,
+    depth: row.depth,
+    book: !!before.book,
+    stable: !!before.stable
+  };
+  g.inherited ??= {};
+  if (JSON.stringify(g.inherited[ply]) === JSON.stringify(inherited)) return false;
+  g.inherited[ply] = inherited;
+  return true;
+}
+function recapture(moves, p) {
+  if (p < 2) return false;
+  const previous = moves[p - 2], to = moves[p - 1].slice(2, 4);
+  if (previous[1] === "*" || previous.slice(2, 4) !== to) return false;
+  for (let j = p - 3; j >= 0; j--) {
+    if (moves[j].slice(2, 4) === to) return true;
+    if (moves[j].slice(0, 2) === to) return false;
+  }
+  return "acgi".includes(to[1]) || /^[28][bh]$/.test(to);
+}
+function judge(g, p) {
+  if (p < 1 || p > g.moves.length || p % 2 !== (g.side === "black" ? 1 : 0))
+    return;
+  const sign = g.side === "black" ? 1 : -1;
+  const move = g.moves[p - 1], before = g.scores[p - 1], after = positionValue(g, p);
+  const result = {
+    matched: before?.pv?.[0] === move,
+    pending: true,
+    label: ""
+  };
+  if (before?.partial || before?.book && !validBookSet(before)) return result;
+  if (!complete(before) || before.unit === "end") return result;
+  const lines2 = before.lines?.length ? before.lines : [before];
+  const same = lines2.find((r) => r.pv?.[0] === move);
+  const played = after?.unit === "end" ? after : same || after;
+  if (!complete(played)) return result;
+  const valid = lines2.every(
+    (r) => complete(r) && !r.bound && r.depth === before.depth && r.pv?.[0]
+  ) && new Set(lines2.map((r) => r.pv[0])).size === lines2.length;
+  const withinDepth = !!(before.book || after?.book || Math.abs(before.depth - after?.depth) <= 6);
+  const comparable = played === same || settled(after) && (after.unit === "end" || withinDepth);
+  let ready = valid && settled(before) && comparable;
+  const points = (r) => expected(sign * r.score);
+  let candidate = "";
+  if (mate(before) || mate(played)) {
+    const from = mate(before) ? Math.sign(sign * before.score) : 0;
+    const to = mate(played) ? Math.sign(sign * played.score) : 0;
+    if (from < to || mate(before) && !from || mate(played) && !to)
+      return result;
+    result.loss = from > to ? 100 : 0;
+    if (from > to) {
+      candidate = "\u60AA\u624B";
+      result.reason = to === -1 ? "\u8A70\u307F\u3092\u8A31\u3057\u305F" : "\u8A70\u307F\u3092\u9003\u3057\u305F";
+    }
+  } else {
+    const delta = result.loss = points(before) - points(played);
+    if (delta < -3) return result;
+    if (!same && valid && withinDepth && delta >= bad + 2 * spread + near && [before, after].every(
+      (r) => r && !r.inherited && (validBookSet(r) || r.scoreStable && !r.bound && r.depth >= 14 && r.pv?.[0])
+    ))
+      ready = true;
+    const second = lines2[1];
+    const lead = second?.unit === "cp" ? points(before) - points(second) : 0;
+    result.borderline = [questionable, bad].some((x) => Math.abs(x - delta) <= near) || !!second && Math.abs(lead - gap) <= near && delta <= near;
+    if (delta >= bad) candidate = "\u60AA\u624B";
+    else if (delta >= questionable) candidate = "\u7591\u554F\u624B";
+    else if (Math.abs(delta) <= near && second && lead >= gap && !recapture(g.moves, p))
+      candidate = "\u597D\u624B";
+  }
+  result.pending = !ready;
+  result.candidate = candidate;
+  if (ready) result.label = candidate;
+  return result;
+}
+var grade = (g, p) => judge(g, p)?.label || "";
+function mistakes(g) {
+  const points = [];
+  for (let p = 1; p <= g.moves.length; p++)
+    if (grade(g, p) === "\u60AA\u624B") points.push(p - 1);
+  return points;
+}
+
 // app/codec.js
 var drops = "PLNSGBR";
 var ranks = "abcdefghi";
@@ -4243,6 +4397,387 @@ function unpack(raw) {
     marks: Array.from(marks),
     moves: Array.from(moves, decodeMove)
   };
+}
+
+// app/storage.js
+var key = "jyuku:playing";
+var restore = () => normalize(JSON.parse(localStorage.getItem(key) || "null"));
+function discard(id) {
+  if (restore()?.id === id) localStorage.removeItem(key);
+}
+function snapshot(game2) {
+  localStorage.setItem(key, JSON.stringify(game2));
+}
+var connection;
+function open() {
+  if (connection) return connection;
+  const pending2 = new Promise((resolve, reject) => {
+    const request = indexedDB.open("shogi-jyuku", 4);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      for (const name of ["history", "summary"])
+        if (!db.objectStoreNames.contains(name))
+          db.createObjectStore(name, { keyPath: "id" });
+      const tx = request.transaction;
+      const cursor = tx.objectStore("history").openCursor();
+      cursor.onsuccess = () => {
+        const row = cursor.result;
+        if (!row) return;
+        tx.objectStore("summary").put(summary(unpack(row.value)));
+        row.continue();
+      };
+    };
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onclose = db.onversionchange = () => {
+        if (connection === pending2) connection = void 0;
+        db.close();
+      };
+      resolve(db);
+    };
+  });
+  return connection = pending2;
+}
+async function transaction(mode, work) {
+  for (let attempt = 0; ; attempt++) {
+    const pending2 = open();
+    let db;
+    try {
+      db = await pending2;
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(["history", "summary"], mode);
+        let result;
+        tx.oncomplete = () => resolve(result);
+        tx.onabort = () => reject(tx.error || new Error("\u4FDD\u5B58\u4E2D\u65AD"));
+        try {
+          work(
+            tx.objectStore("history"),
+            tx.objectStore("summary"),
+            (value2) => {
+              result = value2;
+            }
+          );
+        } catch (error) {
+          tx.abort();
+          reject(error);
+        }
+      });
+    } catch (error) {
+      if (connection === pending2) connection = void 0;
+      db?.close();
+      if (attempt || !["InvalidStateError", "UnknownError", "AbortError"].includes(error.name))
+        throw error;
+    }
+  }
+}
+async function archive(game2, pendingOnly = false) {
+  const data = pack(game2), info = summary(game2);
+  await transaction("readwrite", (history2, index2) => {
+    function write() {
+      history2.put(data);
+      index2.put(info);
+    }
+    if (!pendingOnly) return write();
+    const exists = history2.getKey(data.id);
+    exists.onsuccess = () => {
+      if (exists.result === void 0) write();
+    };
+  });
+  try {
+    if (restore()?.id === data.id) localStorage.removeItem(key);
+  } catch {
+  }
+}
+var loadGame = (id) => transaction("readonly", (history2, _, done) => {
+  const request = history2.get(id);
+  request.onsuccess = () => done(unpack(request.result));
+});
+var list = () => transaction("readwrite", (history2, index2, done) => {
+  const keys = history2.getAllKeys(), rows = index2.getAll();
+  rows.onsuccess = () => {
+    const byId = new Map(rows.result.map((row) => [row.id, row]));
+    const games = [];
+    let missing = 0;
+    const finish2 = () => done(games.sort((a, b) => b.finished - a.finished));
+    for (const id of keys.result) {
+      const row = byId.get(id);
+      if (row && Array.isArray(row.marks) && Array.isArray(row.problems) && row.finished) games.push(row);
+      else {
+        missing++;
+        const request = history2.get(id);
+        request.onsuccess = () => {
+          const info = summary(unpack(request.result));
+          index2.put(info);
+          games.push(info);
+          if (!--missing) finish2();
+        };
+      }
+    }
+    if (!missing) finish2();
+  };
+});
+var backup = () => transaction("readonly", (history2, _, done) => {
+  const request = history2.getAll();
+  request.onsuccess = () => done({
+    format: "shogi-jyuku-1",
+    games: request.result.map(unpack)
+  });
+});
+function mergeGames(games) {
+  const rows = games.map((g) => [pack(g), summary(g)]);
+  return transaction("readwrite", (history2, index2, done) => {
+    const keys = history2.getAllKeys();
+    keys.onsuccess = () => {
+      const ids = new Set(keys.result);
+      let count = 0;
+      for (const [game2, info] of rows) {
+        if (ids.has(game2.id)) continue;
+        history2.add(game2);
+        index2.put(info);
+        ids.add(game2.id);
+        count++;
+      }
+      done(count);
+    };
+  });
+}
+
+// app/cutin.js
+function streak(game2, games) {
+  let count = 0, result;
+  for (const g of games) {
+    if (g.startPly != null || g.level !== game2.level || g.rival !== game2.rival)
+      continue;
+    result ??= g.result;
+    if (g.result !== result || !["\u52DD\u3061", "\u8CA0\u3051"].includes(result)) break;
+    count++;
+  }
+  return count < 2 ? 0 : result === "\u52DD\u3061" ? count : -count;
+}
+function part(parent, cls, text = "") {
+  const el = document.createElement("span");
+  el.className = cls;
+  el.textContent = text;
+  parent.append(el);
+  return el;
+}
+function plate(parent, name, first) {
+  const label2 = part(parent, "duelLabel");
+  part(label2, "duelName", name);
+  part(label2, first ? "sente" : "gote", first ? "\u5148\u624B" : "\u5F8C\u624B");
+  return label2;
+}
+var dismiss;
+function skipCut() {
+  dismiss?.();
+}
+function present(kind, ms, render2) {
+  skipCut();
+  const overlay = document.createElement("button");
+  overlay.type = "button";
+  overlay.className = "cutin";
+  const art = part(overlay, "cutArt " + kind);
+  render2(art);
+  overlay.title = "\u30BF\u30C3\u30D7\u3067\u30B9\u30AD\u30C3\u30D7";
+  const table = document.getElementById("table");
+  table.inert = true;
+  document.body.append(overlay);
+  overlay.focus({ preventScroll: true });
+  return new Promise((resolve) => {
+    const timer2 = setTimeout(skipCut, ms);
+    dismiss = () => {
+      clearTimeout(timer2);
+      overlay.remove();
+      table.inert = false;
+      dismiss = null;
+      resolve();
+    };
+    overlay.onclick = skipCut;
+  });
+}
+function duel(g) {
+  return present("duel", 2450, (art) => {
+    const opponent2 = part(art, "duelOpponent");
+    dress(opponent2, g.rival, g.level);
+    part(art, "duelPlayer");
+    part(art, "versus", "VS");
+    const top = plate(art, rivals[g.rival]?.[0] ?? "CPU", g.side === "white");
+    const bottom = plate(art, "\u3042\u306A\u305F", g.side === "black");
+    list().then((games) => {
+      const wins = streak(g, games);
+      if (wins && art.isConnected)
+        part(wins > 0 ? bottom : top, "winCount", Math.abs(wins) + "\u9023\u52DD");
+    }).catch(() => {
+    });
+  });
+}
+function resultCut(g, delay) {
+  const kind = g.result === "\u52DD\u3061" ? "victory" : g.result === "\u8CA0\u3051" ? "defeat" : "draw";
+  return present(kind, 2200 + delay, (art) => {
+    art.style.setProperty("--delay", delay + "ms");
+    if (kind === "draw") part(art, "tie", "\u5F15\u304D\u5206\u3051");
+    else art.setAttribute("aria-label", g.result);
+    part(art, "endReason", g.reason);
+  });
+}
+function effectType(move, checked) {
+  return checked ? "check" : move.promote ? "promote" : move.capturedPieceType ? "capture" : "land";
+}
+function moveEffect(move, p) {
+  const type = effectType(move, p.checked);
+  const target = p.checked ? p.board.findKing(p.color) : move.to;
+  const cell = document.querySelector(
+    '#board [data-square="' + target?.usi + '"]'
+  );
+  if (!cell) return;
+  const box = cell.getBoundingClientRect(), fx = part(document.body, "impact " + type);
+  Object.assign(fx.style, {
+    left: box.x + "px",
+    top: box.y + "px",
+    width: box.width + "px",
+    height: box.height + "px"
+  });
+  if (type === "check") {
+    const text = part(fx, "checkWord", "\u738B\u624B");
+    text.style.left = box.left > innerWidth / 2 ? "-150%" : "110%";
+    text.style.fontSize = box.width * 0.63 + "px";
+  }
+  if (type === "capture" || type === "promote") {
+    for (let i = 0; i < 14; i++) {
+      const dot = part(fx, "spark");
+      const angle = i * 2 * Math.PI / 14;
+      const r = box.width * (0.75 + i % 4 * 0.18);
+      const x = type === "promote" ? box.width * (i / 14 - 0.5) : Math.cos(angle) * r;
+      const y = type === "promote" ? -r : Math.sin(angle) * r;
+      dot.animate(
+        [
+          { transform: "scale(.3)" },
+          { opacity: 1, offset: 0.45 },
+          {
+            transform: "translate(" + x + "px," + y + "px) rotate(150deg)",
+            opacity: 0
+          }
+        ],
+        { duration: type === "promote" ? 350 : 250, fill: "forwards" }
+      );
+    }
+  }
+  setTimeout(() => fx.remove(), 650);
+}
+
+// app/mentor.js
+function advice(g, ply, busy = false) {
+  if (busy) return "\u3057\u3070\u3057\u304A\u5F85\u3061\u3092";
+  const current = g.scores[ply];
+  if (current?.preview || !settled(current)) return "\u307E\u3060\u5224\u65AD\u306F\u4FDD\u7559\u3060\u306A\u3002";
+  if (current.unit === "end") return current.text || "\u7D42\u5C40\u3060\u306A\u3002";
+  const sign = g.side === "black" ? 1 : -1;
+  const mine = ply % 2 === 0 === (sign === 1);
+  const score = current.score * sign;
+  if (current.unit === "mate") {
+    if (mine && score > 0) return "\u8A70\u3093\u3067\u3044\u308B\u306A\u3002";
+    if (!mine && score < 0 && ply) return "\u8A70\u307F\u304C\u898B\u3048\u3066\u3044\u306A\u3044\u306E\u304B\uFF1F";
+    return score > 0 ? "\u3053\u3061\u3089\u306B\u8A70\u307F\u7B4B\u304C\u3042\u308B\u306A\u3002" : "\u76F8\u624B\u306B\u8A70\u307F\u7B4B\u304C\u3042\u308B\u306A\u3002";
+  }
+  if (!mine && ply > 0) {
+    const before = g.scores[ply - 1];
+    if (settled(before) && !before.preview && before.unit === "cp" && before.pv?.[0] === g.moves[ply - 1] && score - sign * before.score >= 100)
+      return "\u60AA\u304F\u306A\u3044\u624B\u3060\u306A\u3002";
+    const judgment = grade(g, ply);
+    if (judgment === "\u60AA\u624B") return "\u7518\u3048\u305F\u624B\u3060\u306A\u3002";
+    if (judgment === "\u7591\u554F\u624B") return "\u3044\u307E\u3044\u3061\u306A\u624B\u3060\u306A\u3002";
+  }
+  if (score >= 1e3) return "\u3053\u308C\u306F\u52DD\u3061\u5207\u3089\u306A\u3044\u3068\u3044\u3051\u306A\u3044\u306A\u3002";
+  if (score >= 300) return "\u307E\u3060\u6CB9\u65AD\u3067\u304D\u306A\u3044\u306A\u3002";
+  if (score <= -1e3) return "\u3053\u308C\u306F\u53B3\u3057\u3044\u306A\u3002";
+  if (score <= -300) return "\u72B6\u6CC1\u304C\u826F\u304F\u306A\u3044\u306A\u3002";
+  return "\u307E\u305A\u307E\u305A\u306E\u5C40\u9762\u3060\u306A";
+}
+
+// app/diagnostics.js
+var key2 = "jyuku:diagnostics";
+var events = [];
+try {
+  events = JSON.parse(localStorage.getItem(key2) || "[]");
+  if (!Array.isArray(events)) events = [];
+} catch {
+}
+var timer;
+function logEvent(event, detail = {}) {
+  events.push({ at: (/* @__PURE__ */ new Date()).toISOString(), event, ...detail });
+  events = events.slice(-250);
+  if (!timer) timer = setTimeout(flushDiagnostics, 750);
+}
+function flushDiagnostics() {
+  clearTimeout(timer);
+  timer = null;
+  try {
+    localStorage.setItem(key2, JSON.stringify(events));
+  } catch {
+  }
+}
+function diagnosticText() {
+  return JSON.stringify(
+    { app: "v0.11", userAgent: navigator.userAgent, events },
+    null,
+    2
+  );
+}
+
+// app/results.js
+var materials = [
+  "hinoki",
+  "kaya",
+  "marble",
+  "lacquer",
+  "kaya",
+  "hinoki",
+  "lacquer",
+  "marble"
+];
+function periodStart(months, now = /* @__PURE__ */ new Date()) {
+  if (!months) return -Infinity;
+  const d = new Date(now.getFullYear(), now.getMonth() - months, 1);
+  const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+  d.setDate(Math.min(now.getDate(), last));
+  return d.getTime();
+}
+function tally(rows) {
+  const wins = rows.filter((g) => g.result === "\u52DD\u3061").length;
+  const losses = rows.filter((g) => g.result === "\u8CA0\u3051").length;
+  return {
+    wins,
+    losses,
+    draws: rows.length - wins - losses,
+    rate: wins + losses ? Math.round(100 * wins / (wins + losses)) + "%" : "\u2014"
+  };
+}
+function results(rows, months = 0, now = /* @__PURE__ */ new Date()) {
+  const since = periodStart(months, now);
+  const sorted = rows.filter((g) => g.startPly == null && g.finished <= +now).sort((a, b) => a.finished - b.finished || a.id.localeCompare(b.id));
+  let rating = 1500, start2 = 1500;
+  const games = [], trend = [];
+  for (const g of sorted) {
+    const cpu2 = 1500 + 100 * (g.level - 3);
+    const actual = g.result === "\u52DD\u3061" ? 1 : g.result === "\u8CA0\u3051" ? 0 : 0.5;
+    rating += 32 * (actual - 1 / (1 + 10 ** ((cpu2 - rating) / 400)));
+    if (g.finished < since) start2 = rating;
+    else {
+      games.push(g);
+      trend.push(Math.round(rating));
+    }
+  }
+  return {
+    games,
+    trend: [Math.round(start2), ...trend],
+    rating: Math.round(rating),
+    change: Math.round(rating) - Math.round(start2),
+    ...tally(games)
+  };
+}
+function lost500(before, after, ply) {
+  return before != null && after != null && (before - after) * (ply % 2 ? 1 : -1) >= 500;
 }
 
 // app/books.js
@@ -4368,87 +4903,6 @@ async function cacheBooks(report) {
     }
     report(Math.round((i + 1) / partitions * 100));
   }
-}
-
-// app/strategies.js
-var strategies = {
-  yagura: "\u77E2\u5009",
-  kakugawari: "\u89D2\u63DB\u308F\u308A",
-  aigakari: "\u76F8\u639B\u304B\u308A",
-  yokofu: "\u6A2A\u6B69\u53D6\u308A",
-  fourth: "\u56DB\u9593\u98DB\u8ECA",
-  third: "\u4E09\u9593\u98DB\u8ECA",
-  central: "\u4E2D\u98DB\u8ECA",
-  opposite: "\u5411\u304B\u3044\u98DB\u8ECA",
-  surprise: "\u9B3C\u6BBA\u3057"
-};
-var lines = {
-  yagura: [
-    "7g7f 8c8d 6i7h 3c3d 7i6h 4a3b 6g6f 7a6b 5g5f 5c5d 6h7g 6a5b 2g2f 4c4d 3i4h",
-    "7g7f 3c3d 6g6f 8c8d 7i6h 4a3b 6i7h 7a6b",
-    "2g2f 3c3d 7g7f 4c4d 2f2e 2b3c 3i4h 3a2b 5g5f 4a3b"
-  ],
-  kakugawari: [
-    "2g2f 8c8d 2f2e 8d8e 7g7f 4a3b 8h7g 3c3d 7i6h 2b7g+ 6h7g 3a2b 6i7h 2b3c",
-    "2g2f 3c3d 7g7f 8c8d 2f2e 8d8e 8h7g 4a3b 7i6h 2b7g+ 6h7g",
-    "7g7f 8c8d 2g2f 3c3d 2f2e 8d8e 8h7g 4a3b 7i6h 2b7g+ 6h7g",
-    "7g7f 3c3d 2g2f 8c8d 2f2e 8d8e 8h7g 4a3b"
-  ],
-  aigakari: [
-    "2g2f 8c8d 2f2e 8d8e 6i7h 4a3b 3i3h 7a7b 9g9f 9c9d 2e2d 2c2d 2h2d P*2c 2d2f",
-    "2g2f 8c8d 6i7h 4a3b 2f2e 8d8e 3i3h",
-    "2g2f 8c8d 2f2e 4a3b 6i7h 8d8e 3i3h",
-    "7g7f 8c8d 2g2f 8d8e 6i7h 4a3b"
-  ],
-  yokofu: [
-    "7g7f 3c3d 2g2f 8c8d 2f2e 8d8e 6i7h 4a3b 2e2d 2c2d 2h2d 8e8f 8g8f 8b8f 2d3d 2b3c",
-    "2g2f 3c3d 7g7f 8c8d 2f2e 8d8e 6i7h 4a3b",
-    "2g2f 8c8d 2f2e 8d8e 7g7f 3c3d 6i7h 4a3b",
-    "7g7f 8c8d 2g2f 3c3d 2f2e 8d8e 6i7h 4a3b"
-  ]
-};
-var replies = [
-  "3c3d 8c8d 8d8e 7a6b 5c5d 5a4b 4b3b",
-  "8c8d 8d8e 3c3d 7a6b 5c5d 5a4b 4b3b",
-  "8c8d 3c3d 8d8e 7a6b 5c5d 5a4b 4b3b",
-  "3c3d 8c8d 7a6b 5a4b 5c5d 4b3b 2b3c",
-  "3c3d 4c4d 3a4b 4b4c 8b4b 5a6b 6b7b",
-  "3c3d 8c8d 5a4b 4b3b 7a6b 5c5d 2b3c"
-];
-function rotate(move) {
-  return move.replace(
-    /[1-9a-i]/g,
-    (c) => c <= "9" ? String(10 - Number(c)) : String.fromCharCode(202 - c.charCodeAt(0))
-  );
-}
-for (const [id, rook] of Object.entries({
-  fourth: "6",
-  third: "7",
-  central: "5",
-  opposite: "8"
-})) {
-  lines[id] = [];
-  for (const response of replies) {
-    const ours = ("7g7f 6g6f 8h7g 2h" + rook + "h 5i4h 4h3h 3h2h").split(" ");
-    const theirs = response.split(" ");
-    lines[id].push(ours.flatMap((m, i) => [m, theirs[i]]).join(" "));
-    lines[id].push(
-      ours.flatMap((m, i) => [rotate(theirs[i]), rotate(m)]).join(" ")
-    );
-  }
-}
-var traps = [
-  "7g7f 3c3d 8i7g 8c8d 7g6e 8d8e 7f7e 8e8f 7e7d",
-  "7g7f 8c8d 8i7g 3c3d 7g6e 8d8e 7f7e",
-  "7g7f 8c8d 8i7g 8d8e 7g6e"
-];
-lines.surprise = [...traps];
-for (const start2 of ["7g7f", "2g2f"]) {
-  const reply = start2 === "7g7f" ? "2g2f" : "7g7f";
-  for (const third of ["2f2e", "6i7h", "4i5h"])
-    lines.surprise.push(
-      [start2, "3c3d", reply, "2a3c", third, "3c4e"].join(" ")
-    );
 }
 
 // app/search.js
@@ -4645,165 +5099,18 @@ var levels = [
   "\u4E94\u6BB5",
   "\u516D\u6BB5"
 ];
-function opponent(level) {
-  const nodes = [100, 250, 550, 1200, 3e3, 8e3, 24e3, 9e4, 0][level];
-  return {
-    count: level < 4 ? 4 : 1,
-    go: nodes ? "nodes " + nodes : "infinite"
-  };
+function opponent(level, style = "best") {
+  const nodes = level < 3 ? [100, 250, 550][level] : (style === "best" ? [3066, 3422, 3989, 4690, 5571, 6700] : [3465, 3862, 4508, 5284, 6214, 7330])[level - 3];
+  return { count: level < 3 ? 4 : 2, go: "nodes " + nodes };
 }
-function choose(rows, best, level) {
-  if (level >= 4 || rows.length < 2 || rows[0].unit === "mate") return best;
+function choose(rows, best, level, style, p) {
+  if (level >= 3) return styledMove(rows, best, level, style, p);
+  if (rows.length < 2 || rows[0].unit === "mate") return best;
   const choices = rows.filter(
-    (r) => r.unit === "cp" && r.score >= rows[0].score - [320, 210, 120, 60][level]
+    (r) => r.unit === "cp" && r.score >= rows[0].score - [320, 210, 120][level]
   );
-  if (!choices.length || Math.random() < [0.3, 0.45, 0.6, 0.8][level])
-    return best;
+  if (!choices.length || Math.random() < [0.3, 0.45, 0.6][level]) return best;
   return choices[Math.floor(Math.random() * choices.length)].pv[0];
-}
-
-// app/storage.js
-var key2 = "jyuku:playing";
-var restore = () => normalize(JSON.parse(localStorage.getItem(key2) || "null"));
-function discard(id) {
-  if (restore()?.id === id) localStorage.removeItem(key2);
-}
-function snapshot(game2) {
-  localStorage.setItem(key2, JSON.stringify(game2));
-}
-var connection;
-function open() {
-  if (connection) return connection;
-  const pending2 = new Promise((resolve, reject) => {
-    const request = indexedDB.open("shogi-jyuku", 4);
-    request.onupgradeneeded = () => {
-      const db = request.result;
-      for (const name of ["history", "summary"])
-        if (!db.objectStoreNames.contains(name))
-          db.createObjectStore(name, { keyPath: "id" });
-      const tx = request.transaction;
-      const cursor = tx.objectStore("history").openCursor();
-      cursor.onsuccess = () => {
-        const row = cursor.result;
-        if (!row) return;
-        tx.objectStore("summary").put(summary(unpack(row.value)));
-        row.continue();
-      };
-    };
-    request.onerror = () => reject(request.error);
-    request.onsuccess = () => {
-      const db = request.result;
-      db.onclose = db.onversionchange = () => {
-        if (connection === pending2) connection = void 0;
-        db.close();
-      };
-      resolve(db);
-    };
-  });
-  return connection = pending2;
-}
-async function transaction(mode, work) {
-  for (let attempt = 0; ; attempt++) {
-    const pending2 = open();
-    let db;
-    try {
-      db = await pending2;
-      return await new Promise((resolve, reject) => {
-        const tx = db.transaction(["history", "summary"], mode);
-        let result;
-        tx.oncomplete = () => resolve(result);
-        tx.onabort = () => reject(tx.error || new Error("\u4FDD\u5B58\u4E2D\u65AD"));
-        try {
-          work(
-            tx.objectStore("history"),
-            tx.objectStore("summary"),
-            (value2) => {
-              result = value2;
-            }
-          );
-        } catch (error) {
-          tx.abort();
-          reject(error);
-        }
-      });
-    } catch (error) {
-      if (connection === pending2) connection = void 0;
-      db?.close();
-      if (attempt || !["InvalidStateError", "UnknownError", "AbortError"].includes(error.name))
-        throw error;
-    }
-  }
-}
-async function archive(game2, pendingOnly = false) {
-  const data = pack(game2), info = summary(game2);
-  await transaction("readwrite", (history2, index2) => {
-    function write() {
-      history2.put(data);
-      index2.put(info);
-    }
-    if (!pendingOnly) return write();
-    const exists = history2.getKey(data.id);
-    exists.onsuccess = () => {
-      if (exists.result === void 0) write();
-    };
-  });
-  try {
-    if (restore()?.id === data.id) localStorage.removeItem(key2);
-  } catch {
-  }
-}
-var loadGame = (id) => transaction("readonly", (history2, _, done) => {
-  const request = history2.get(id);
-  request.onsuccess = () => done(unpack(request.result));
-});
-var list = () => transaction("readwrite", (history2, index2, done) => {
-  const keys = history2.getAllKeys(), rows = index2.getAll();
-  rows.onsuccess = () => {
-    const byId = new Map(rows.result.map((row) => [row.id, row]));
-    const games = [];
-    let missing = 0;
-    const finish2 = () => done(games.sort((a, b) => b.finished - a.finished));
-    for (const id of keys.result) {
-      const row = byId.get(id);
-      if (row && Array.isArray(row.marks) && Array.isArray(row.problems) && row.finished) games.push(row);
-      else {
-        missing++;
-        const request = history2.get(id);
-        request.onsuccess = () => {
-          const info = summary(unpack(request.result));
-          index2.put(info);
-          games.push(info);
-          if (!--missing) finish2();
-        };
-      }
-    }
-    if (!missing) finish2();
-  };
-});
-var backup = () => transaction("readonly", (history2, _, done) => {
-  const request = history2.getAll();
-  request.onsuccess = () => done({
-    format: "shogi-jyuku-1",
-    games: request.result.map(unpack)
-  });
-});
-function mergeGames(games) {
-  const rows = games.map((g) => [pack(g), summary(g)]);
-  return transaction("readwrite", (history2, index2, done) => {
-    const keys = history2.getAllKeys();
-    keys.onsuccess = () => {
-      const ids = new Set(keys.result);
-      let count = 0;
-      for (const [game2, info] of rows) {
-        if (ids.has(game2.id)) continue;
-        history2.add(game2);
-        index2.put(info);
-        ids.add(game2.id);
-        count++;
-      }
-      done(count);
-    };
-  });
 }
 
 // app/analysis.js
@@ -4812,8 +5119,8 @@ var Stability = class {
   samples = [];
   probabilities = [];
   scoreStable(row) {
-    const values = this.probabilities;
-    return values.length === 3 && values[2].depth === row.depth && values[2].score === row.score && Math.max(...values.map((r) => r.p)) - Math.min(...values.map((r) => r.p)) <= spread;
+    const values2 = this.probabilities;
+    return values2.length === 3 && values2[2].depth === row.depth && values2[2].score === row.score && Math.max(...values2.map((r) => r.p)) - Math.min(...values2.map((r) => r.p)) <= spread;
   }
   accept(rows, count = 3) {
     const first = rows[0];
@@ -5097,7 +5404,7 @@ var types = [
   "balance"
 ];
 var gestureMs = 3e3;
-var styles = {
+var styles2 = {
   calm: { rate: 1.36, breathe: 3.2, sway: 4.2, tilt: 1.9 },
   active: { rate: 2.25, breathe: 5, sway: 8, tilt: 3.6 },
   balance: { rate: 1.72, breathe: 4, sway: 6, tilt: 2.7 }
@@ -5169,7 +5476,7 @@ function pulse(t, start2, peak, finish2) {
   return ease((t - start2) / (peak - start2)) * ease((finish2 - t) / (finish2 - peak));
 }
 function pose(type, state, t, age) {
-  const { rate, breathe, sway, tilt } = styles[type];
+  const { rate, breathe, sway, tilt } = styles2[type];
   const live = type === "active", calm = type === "calm";
   const beat = t * rate, breath = Math.sin(beat);
   const scan = Math.sin(beat * 0.52);
@@ -5328,127 +5635,6 @@ function pose(type, state, t, age) {
   }
   base.hair += 2.8 * (pulse(age, 0.21, 0.54, 1.35) - recoil) * Number(state === "good" || state === "bad");
   return base;
-}
-
-// app/rivals.js
-var rivals = [
-  ["\u6FAA", "\u632F\u308A\u98DB\u8ECA\u30D0\u30E9\u30F3\u30B9\u6D3E", "fourth"],
-  ["\u96BC", "\u5C45\u98DB\u8ECA\u6025\u6226\u6D3E", "yokofu"],
-  ["\u96EA", "\u632F\u308A\u98DB\u8ECA\u6301\u4E45\u6226\u6D3E", "opposite"],
-  ["\u5F8B", "\u5C45\u98DB\u8ECA\u30D0\u30E9\u30F3\u30B9\u6D3E", "kakugawari"],
-  ["\u831C", "\u632F\u308A\u98DB\u8ECA\u6025\u6226\u6D3E", "third"],
-  ["\u5B97\u7384", "\u5C45\u98DB\u8ECA\u6301\u4E45\u6226\u6D3E", "yagura"],
-  ["\u7D2B\u4E43", "\u5947\u8972\u578B", "surprise"],
-  ["\u60A0", "\u30AA\u30FC\u30EB\u30E9\u30A6\u30F3\u30C0\u30FC", null]
-];
-function opening(id) {
-  const choices = Object.keys(strategies).filter((k2) => k2 !== "surprise");
-  return rivals[id][2] || choices[Math.floor(Math.random() * choices.length)];
-}
-var fabrics = [
-  "#705852",
-  "#405c54",
-  "#3e5678",
-  "#284843",
-  "#5a3757",
-  "#913b30",
-  "#283556",
-  "#252532",
-  "#302337"
-];
-var seams = [
-  "#c7afa0",
-  "#a3cabf",
-  "#c3d7e3",
-  "#c19750",
-  "#e9ca95",
-  "#edbb62",
-  "#c3d2eb",
-  "#ebce89",
-  "#f1c65d"
-];
-function haori(id, n) {
-  const x = [53, 51, 50, 51, 52, 49, 50, 51][id];
-  const dx = n % 3, length = 13 + dx * 2 + Math.floor(n / 3) * 2;
-  const gold = seams[n], cloth = fabrics[n];
-  const sides = [0, 1].map((mirror) => {
-    const edge = length - 6;
-    return '<g transform="translate(' + x + " 0) scale(" + (mirror ? -1 : 1) + ' 1)"><path fill="' + cloth + '" stroke="#211f28" stroke-width=".45" d="M-16 68 Q-20 71 -34 76 Q-42 79 -47 101 H-' + edge + ' L-13 84Z"/><path d="M-16 69 Q-19 82 -' + length + ' 101" fill="none" stroke="' + gold + '" stroke-width="' + (1 + dx * 0.4) + '"/>' + (n > 2 ? '<path d="M-20 72 Q-23 86 -' + (length + 4) + ' 101" fill="none" stroke="' + gold + '" stroke-width=".55"/>' : "") + (n > 4 ? '<path d="M-44 96 L-33 85 -22 96 -33 107 Z M-41 96 L-33 88 -25 96 -33 104 Z" fill="none" stroke="' + gold + '" stroke-width=".65"/>' : "") + (dx === 2 ? '<circle cx="-31" cy="83" r="2.6" fill="' + gold + '"/>' : "") + "</g>";
-  }).join("");
-  return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" aria-hidden="true">' + sides + '<path d="M' + (x - 17) + " 88 Q" + x + " 96 " + (x + 17) + ' 88" stroke="' + gold + '" fill="none" stroke-width="1.25"/><circle cx="' + x + '" cy="92" r="' + (1.5 + n / 5) + '" fill="' + gold + '"/></svg>';
-}
-function dress(target, id, rank) {
-  if (!rivals[id]) {
-    target.replaceChildren();
-    return;
-  }
-  const portrait = document.createElement("div");
-  portrait.className = "actor sheet" + (id < 4 ? 1 : 2);
-  portrait.style.setProperty("--col", id % 4 * 100 / 3 + "%");
-  portrait.setAttribute("aria-hidden", "true");
-  portrait.innerHTML = haori(id, rank);
-  target.replaceChildren(portrait);
-  parts(id).then(({ mask: src }) => {
-    portrait.style.setProperty("--mask", "url(" + src + ")");
-  }).catch(() => masks.delete(id));
-}
-var masks = /* @__PURE__ */ new Map();
-function parts(id) {
-  if (!masks.has(id)) masks.set(id, silhouette(id));
-  return masks.get(id);
-}
-async function silhouette(id) {
-  const sprite = new Image();
-  sprite.src = "opponents" + (id < 4 ? 1 : 2) + ".webp";
-  await sprite.decode();
-  const canvas = document.createElement("canvas"), w = canvas.width = 312;
-  canvas.height = w * 4;
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  const size2 = sprite.naturalWidth / 4;
-  for (let y = 0; y < 4; y++) {
-    let visit = function(i) {
-      const p = i * 4;
-      if (data[p + 3] && data[p] > 232 && data[p + 1] > 226 && data[p + 2] > 211) {
-        data[p + 3] = 0;
-        queue.push(i);
-      }
-    };
-    ctx.drawImage(
-      sprite,
-      size2 * (id % 4) + 1,
-      size2 * y + 1,
-      size2 - 2,
-      size2 - 2,
-      0,
-      y * w,
-      w,
-      w
-    );
-    const img = ctx.getImageData(0, y * w, w, w), data = img.data;
-    const queue = [];
-    for (let k2 = 0; k2 < w; k2++) {
-      visit(k2);
-      visit(w * k2);
-      visit(w * k2 + w - 1);
-    }
-    while (queue.length) {
-      const i = queue.pop();
-      if (i % w) visit(i - 1);
-      if ((i + 1) % w) visit(i + 1);
-      if (i >= w) visit(i - w);
-      if (i < w * w - w) visit(i + w);
-    }
-    ctx.putImageData(img, 0, y * w);
-  }
-  const mask = document.createElement("canvas");
-  mask.width = w;
-  mask.height = w * 4;
-  const alpha = mask.getContext("2d");
-  alpha.drawImage(canvas, 0, 0);
-  alpha.globalCompositeOperation = "source-in";
-  alpha.fillStyle = "white";
-  alpha.fillRect(0, 0, w, w * 4);
-  return { canvas, mask: mask.toDataURL() };
 }
 
 // app/puppet.js
@@ -5808,6 +5994,7 @@ function animate(target, id, rank) {
 }
 
 // app/main.js
+var openingId;
 function pressed(el, on) {
   el.setAttribute("aria-pressed", String(!!on));
 }
@@ -5876,7 +6063,7 @@ var outcomePending = false;
 var normalCpuMs = 9800;
 var hardCpuMs = 2e4;
 logEvent("startup", {
-  version: "0.10",
+  version: "0.11",
   isolated: globalThis.crossOriginIsolated,
   navigation: performance.getEntriesByType("navigation")[0]?.type
 });
@@ -6077,6 +6264,8 @@ function change(view) {
 var remaining;
 var bookMarker;
 function leave(nextPage) {
+  skipCut();
+  document.querySelectorAll(".impact").forEach((e) => e.remove());
   clearTimeout(wheelTimer);
   clearTimeout(bookTimer);
   bookMarker?.controller?.abort();
@@ -6152,7 +6341,7 @@ async function routePage() {
     if (name === "setup") return setup(token);
     if (name === "live") {
       const data = restore();
-      if (data && !data.result) return resume(data);
+      if (data && !data.result) return await resume(data);
       return navigate("title", {}, true);
     }
     if (name === "archive" || name === "tasks" || name === "review") {
@@ -6279,8 +6468,10 @@ async function start() {
   }
   if (!saved || saved.result) {
     try {
+      openingId = crypto.randomUUID();
       snapshot({
-        id: crypto.randomUUID(),
+        id: openingId,
+        cpuStyle: styleFor(rival),
         side: side === "random" ? Math.random() < 0.5 ? "black" : "white" : side,
         level: +$("level").value,
         rival,
@@ -6316,7 +6507,9 @@ function blink() {
     2800 + Math.random() * 3100
   );
 }
-function resume(data) {
+async function resume(data) {
+  const intro = openingId === data.id;
+  openingId = null;
   game = data;
   record = buildRecord(game);
   index = flashed = game.moves.length;
@@ -6328,8 +6521,17 @@ function resume(data) {
   $("table").dataset.rival = game.rival;
   $("name").textContent = person(game);
   if (moving && !actor) blink();
+  if (intro && moving && !document.hidden) {
+    render();
+    await duel(data);
+    if (game !== data || screen !== "live") return;
+  }
   analyst = new LiveAnalyst(game, update, analysisOptions);
-  advance();
+  if (!data.cpuStyle) {
+    data.cpuStyle = styleFor(data.rival);
+    if (save() === false) return;
+  }
+  if (!document.hidden) advance();
 }
 function select(from) {
   selection = from;
@@ -6459,7 +6661,11 @@ function play(move) {
   selection = null;
   options = [];
   logEvent("live-position", { ply: index });
-  if (save() !== false) advance(since);
+  if (save() !== false) {
+    advance(since);
+    if (game.effects && !reduceMotion() && !document.hidden && ongoing())
+      moveEffect(move, record.position);
+  }
 }
 function advance(since = performance.now()) {
   if (saveBlocked) return;
@@ -6510,7 +6716,7 @@ async function cpuTurn(since) {
   }
   const decide = (start2) => new Promise((resolve) => {
     const settings = {
-      ...opponent(level),
+      ...opponent(level, game.cpuStyle),
       acceptMove,
       hardLimit: Math.max(1, hardCpuMs - (performance.now() - start2))
     };
@@ -6522,7 +6728,8 @@ async function cpuTurn(since) {
       positionCommand(index),
       settings,
       (rows, best) => {
-        const selected = choose(rows, best, level);
+        if (!valid()) return resolve(void 0);
+        const selected = base ? best : choose(rows, best, level, game.cpuStyle, p);
         resolve(
           acceptMove(selected) ? selected : acceptMove(best) ? best : void 0
         );
@@ -6604,20 +6811,28 @@ async function finish(winner, reason) {
     outcomePending = false;
   }
   if (token !== epoch) return;
-  if (actor && winner) {
+  const cut = outcomeSaved && g.effects && !reduceMotion() && !document.hidden;
+  if (actor && winner && cut) {
     clearTimeout(flashTimer);
     $("table").inert = true;
     drawBoard();
     $("last").textContent = reason;
     delete $("stage").dataset.verdict;
     try {
-      await actor.outcome(winner !== g.side);
+      actor.outcome(winner !== g.side)?.catch((e) => logEvent("pose-error", { message: String(e) }));
     } catch (e) {
       logEvent("outcome-animation-error", { message: String(e) });
     }
   }
   if (token !== epoch) return;
   drawBoard();
+  if (cut) {
+    await resultCut(g, actor && winner ? 850 : 0);
+    if (token !== epoch) return;
+    actor?.destroy();
+    actor = null;
+    dress($("backdrop"), g.rival, g.level);
+  }
   $("outcomeTitle").textContent = g.result;
   $("outcomeSummary").textContent = about(g) + "\u3000" + index + "\u624B " + reason + (g.startPly != null ? "\uFF08\u9014\u4E2D\u5C40\u9762\u304B\u3089\uFF09" : "");
   $("outcomeError").textContent = "\u68CB\u8B5C\u3092\u4FDD\u5B58\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F\u3002\u30DC\u30BF\u30F3\u3092\u62BC\u3059\u3068\u518D\u8A66\u884C\u3057\u307E\u3059\u3002";
@@ -6673,7 +6888,9 @@ function launch(startPly) {
         Object.entries(game.scores).filter(([p]) => +p <= startPly)
       );
     }
+    next.cpuStyle = styleFor(next.rival);
     snapshot(next);
+    openingId = next.id;
   } catch {
     if ($("outcome").open)
       $("outcomeSummary").textContent = "\u5BFE\u5C40\u3092\u958B\u59CB\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F";
@@ -7625,6 +7842,7 @@ document.addEventListener("visibilitychange", () => {
   logEvent("visibility", { hidden: document.hidden });
   flushDiagnostics();
   if (document.hidden) {
+    skipCut();
     clearTimeout(wheelTimer);
     save();
     if (screen === "live" && ongoing()) {
