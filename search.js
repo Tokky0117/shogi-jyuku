@@ -34,6 +34,7 @@ export class Search {
       logEvent("worker-stop", { threads: this.threads, state: this.state });
     this.worker?.terminate();
     this.worker = this.active = this.previous = null;
+    this.cpuReady = false;
     this.state = "off";
   }
   stop() {
@@ -76,7 +77,14 @@ export class Search {
       typeof SharedArrayBuffer !== "undefined"
         ? options.threads || 1
         : 1;
-    if (this.worker && (threads !== this.threads || !options.analysis))
+    // A normal CPU search can keep its TT and history across both moves,
+    // even if the style selector chose the second move. Book files are
+    // per-position and must never survive into another search.
+    const reuseCPU =
+      this.cpuReady && !options.analysis && !options.book &&
+      this.state === "idle" && this.followsCpuTurn(position);
+    if (this.worker && (threads !== this.threads ||
+        (options.analysis ? this.cpuReady : !reuseCPU)))
       this.dispose();
     const job = (this.active = {
       position,
@@ -101,7 +109,8 @@ export class Search {
       );
     }, limit);
     if (this.worker) {
-      if (this.state === "idle") this.prepare();
+      if (reuseCPU) this.go();
+      else if (this.state === "idle") this.prepare();
       return;
     }
     this.threads = threads;
@@ -124,6 +133,13 @@ export class Search {
     } catch {
       this.restart();
     }
+  }
+  followsCpuTurn(position) {
+    const last = this.previous?.position;
+    if (!last) return false;
+    const prefix = last + (last === "position startpos" ? " moves " : " ");
+    return position.startsWith(prefix) &&
+      /^\S+ \S+$/.test(position.slice(prefix.length));
   }
   prepare() {
     const job = this.active;
@@ -158,7 +174,14 @@ export class Search {
     if (job.options.acceptMove && move && !job.options.acceptMove(move))
       move = undefined;
     const usable = this.usable(job);
-    this.stop();
+    if (!job.options.analysis && !job.options.book && move &&
+        this.state === "idle" && move !== "resign" && move !== "win") {
+      clearTimeout(this.timer);
+      this.active = null;
+      this.cpuReady = true;
+    } else {
+      this.stop();
+    }
     if (!move && !usable) return job.fail();
     job.done(rows, move || rows[0].pv[0]);
   }

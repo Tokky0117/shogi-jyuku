@@ -4719,7 +4719,7 @@ function flushDiagnostics() {
 }
 function diagnosticText() {
   return JSON.stringify(
-    { app: "v0.11", userAgent: navigator.userAgent, events },
+    { app: "v0.11.1", userAgent: navigator.userAgent, events },
     null,
     2
   );
@@ -4939,6 +4939,7 @@ var Search = class {
       logEvent("worker-stop", { threads: this.threads, state: this.state });
     this.worker?.terminate();
     this.worker = this.active = this.previous = null;
+    this.cpuReady = false;
     this.state = "off";
   }
   stop() {
@@ -4974,7 +4975,8 @@ var Search = class {
   run(position, options2, done, progress, fail, limit = 1e4) {
     this.stop();
     const threads = options2.analysis && !parallelUnavailable && globalThis.crossOriginIsolated && typeof SharedArrayBuffer !== "undefined" ? options2.threads || 1 : 1;
-    if (this.worker && (threads !== this.threads || !options2.analysis))
+    const reuseCPU = this.cpuReady && !options2.analysis && !options2.book && this.state === "idle" && this.followsCpuTurn(position);
+    if (this.worker && (threads !== this.threads || (options2.analysis ? this.cpuReady : !reuseCPU)))
       this.dispose();
     const job = this.active = {
       position,
@@ -4999,7 +5001,8 @@ var Search = class {
       );
     }, limit);
     if (this.worker) {
-      if (this.state === "idle") this.prepare();
+      if (reuseCPU) this.go();
+      else if (this.state === "idle") this.prepare();
       return;
     }
     this.threads = threads;
@@ -5022,6 +5025,12 @@ var Search = class {
     } catch {
       this.restart();
     }
+  }
+  followsCpuTurn(position) {
+    const last = this.previous?.position;
+    if (!last) return false;
+    const prefix = last + (last === "position startpos" ? " moves " : " ");
+    return position.startsWith(prefix) && /^\S+ \S+$/.test(position.slice(prefix.length));
   }
   prepare() {
     const job = this.active;
@@ -5051,7 +5060,13 @@ var Search = class {
     if (job.options.acceptMove && move && !job.options.acceptMove(move))
       move = void 0;
     const usable = this.usable(job);
-    this.stop();
+    if (!job.options.analysis && !job.options.book && move && this.state === "idle" && move !== "resign" && move !== "win") {
+      clearTimeout(this.timer);
+      this.active = null;
+      this.cpuReady = true;
+    } else {
+      this.stop();
+    }
     if (!move && !usable) return job.fail();
     job.done(rows, move || rows[0].pv[0]);
   }
@@ -6063,7 +6078,7 @@ var outcomePending = false;
 var normalCpuMs = 9800;
 var hardCpuMs = 2e4;
 logEvent("startup", {
-  version: "0.11",
+  version: "0.11.1",
   isolated: globalThis.crossOriginIsolated,
   navigation: performance.getEntriesByType("navigation")[0]?.type
 });
@@ -6139,7 +6154,7 @@ function pauseForSave() {
   saveBlocked = true;
   epoch++;
   cpuBookController?.abort();
-  cpu.stop();
+  cpu.dispose();
   analyst?.pause();
   cpuStatus = "\u4E00\u6642\u505C\u6B62\u4E2D";
   drawBoard();
@@ -6292,7 +6307,7 @@ function leave(nextPage) {
   }
   analyst?.pause();
   analyst = null;
-  cpu.stop();
+  cpu.dispose();
   epoch++;
   clearTimeout(flashTimer);
   clearTimeout(idleTimer);
@@ -6784,7 +6799,7 @@ async function cpuTurn(since) {
 async function finish(winner, reason) {
   if (!ongoing()) return;
   const token = ++epoch, g = game;
-  cpu.stop();
+  cpu.dispose();
   analyst.pause();
   clearTimeout(saveTimer);
   saveTimer = null;
@@ -7713,7 +7728,7 @@ $("resign").onclick = () => {
   if (!ongoing() || saveBlocked) return;
   epoch++;
   cpuBookController?.abort();
-  cpu.stop();
+  cpu.dispose();
   analyst?.pause();
   const cancel = () => {
     if (ongoing() && !document.hidden) {
@@ -7848,7 +7863,7 @@ document.addEventListener("visibilitychange", () => {
     if (screen === "live" && ongoing()) {
       epoch++;
       cpuBookController?.abort();
-      cpu.stop();
+      cpu.dispose();
     }
     analyst?.pause();
     remaining?.pause();
@@ -7877,7 +7892,7 @@ window.addEventListener("pagehide", () => {
   save();
   if (screen === "live" && ongoing()) {
     epoch++;
-    cpu.stop();
+    cpu.dispose();
     analyst?.pause();
   }
 });
