@@ -76,7 +76,8 @@ export class Analyst {
   constructor(game, onUpdate, options = {}) {
     this.g = game;
     this.update = onUpdate;
-    this.runners = [new Search(), new Search()];
+    this.runners = options.runners || [new Search(), new Search()];
+    for (const runner of this.runners) runner.evaluation = true;
     this.jobs = [null, null];
     this.attempts = new Map();
     game.budgets ??= [];
@@ -90,14 +91,14 @@ export class Analyst {
     this.jobs[i] = null;
     clearTimeout(job?.bookTimer);
     job?.bookController?.abort();
-    this.runners[i].stop();
+    (job?.runner || this.runners[i]).stop();
     job?.resolve();
   }
-  pause() {
+  pause(dispose = true) {
     this.paused = true;
-    this.stop(0);
     this.stop(1);
-    for (const runner of this.runners) runner.dispose?.();
+    this.stop(0);
+    if (dispose) for (const runner of this.runners) runner.dispose?.();
   }
   focus(ply, replay) {
     if (this.ply !== ply || this.replay !== replay) this.stop(0);
@@ -115,9 +116,9 @@ export class Analyst {
       recheck = new Set();
     for (let p = 1; p <= g.moves.length; p++) {
       const j = judge(g, p);
-      if (!j) continue;
+      if (!j || p % 2 !== (g.side === "black" ? 1 : 0)) continue;
       const important =
-        j.candidate === "悪手" || j.candidate === "好手" || j.borderline;
+        j.candidate === "悪手" || j.candidate === "大悪手" || j.borderline;
       for (const i of [p - 1, p]) {
         if (important || (j.pending && g.scores[i])) urgent.add(i);
         if (j.pending && g.scores[p - 1]?.stable && g.scores[p]?.stable)
@@ -149,23 +150,25 @@ export class Analyst {
   }
   start(slot, ply, seconds) {
     const g = this.g,
-      runner = this.runners[slot],
       test = new Stability();
     const job = (this.jobs[slot] = { ply, seconds });
     job.done = new Promise((resolve) => {
       job.resolve = resolve;
     });
     const deadline = performance.now() + seconds * 1000;
-    const count = this.count(ply, g);
+    const bookCount = this.count(ply, g);
+    const count = this.live ? Math.min(1, bookCount) : bookCount;
     const position =
       "position startpos" +
       (ply ? " moves " + g.moves.slice(0, ply).join(" ") : "");
-    const finish = (rows = [], stable = false) => {
+    const finish = (rows = [], stable = false, completed = false) => {
       if (this.jobs[slot] !== job) return;
       record(rows, stable);
+      if (this.live && completed && rows.length && g.scores[ply]?.depth === rows[0].depth && g.scores[ply]?.pv?.[0] === rows[0].pv[0])
+        g.scores[ply].liveDone = true;
       this.stop(slot);
       this.attempts.set(ply, seconds);
-      if (rows.length && g.scores[ply] && !g.scores[ply].book)
+      if (!this.live && rows.length && g.scores[ply] && !g.scores[ply].book)
         g.budgets[ply] = Math.max(g.budgets[ply] || 0, Math.floor(seconds));
       this.schedule();
       this.update(ply, true);
@@ -212,6 +215,17 @@ export class Analyst {
     }
     const search = () => {
       if (this.jobs[slot] !== job) return;
+      // If the third allocation failed, share the first evaluator. Waiting
+      // consumes the same deadline, and never touches the CPU move worker.
+      let runner = this.runners[slot];
+      if (this.live && slot === 1 && runner.initFailed) {
+        if (this.jobs[0]) {
+          this.jobs[0].done.then(search);
+          return;
+        }
+        runner = this.runners[0];
+      }
+      job.runner = runner;
       const remaining = deadline - performance.now();
       if (remaining <= 0 || !count) return finish();
       runner.run(
@@ -219,22 +233,27 @@ export class Analyst {
         {
           count,
           analysis: true,
+          ...(this.live ? { nodes: 300000, slot } : {}),
           threads:
-            slot === 0
+            !this.live && slot === 0
               ? threadCount(
                   globalThis.navigator?.hardwareConcurrency || 1,
                   this.replay,
                 )
               : 1,
         },
-        (rows) => finish(rows),
+        (rows, _, stats) => finish(rows, false, stats?.completed),
         (rows) => {
           if (this.jobs[slot] !== job) return;
-          if (test.accept(rows, count)) return finish(rows, true);
+          if (!this.live && test.accept(rows, count)) return finish(rows, true);
           record(rows);
           this.update(ply, false);
         },
-        () => finish(),
+        () => {
+          if (this.live && slot === 1 && runner === this.runners[1] && runner.initFailed)
+            search();
+          else finish();
+        },
         remaining,
       );
     };
@@ -251,7 +270,7 @@ export class Analyst {
         job.bookController.abort();
         entries = Array.isArray(entries) ? entries : [];
         const lines = entries
-          .slice(0, count)
+          .slice(0, bookCount)
           .filter((r) => r?.pv?.[0])
           .map((r) => ({
             unit: r.unit,
@@ -262,7 +281,7 @@ export class Analyst {
         const result = { ...lines[0], lines, book: true, stable: false };
         if (
           lines.length &&
-          entries.slice(0, count).every(validBookValue) &&
+          entries.slice(0, bookCount).every(validBookValue) &&
           validBookSet(result)
         ) {
           g.scores[ply] = result;
@@ -287,77 +306,38 @@ export class Analyst {
   }
 }
 
-// Live play owns just one evaluation lane. Never schedule old marked/missing
-// positions in the background: only the immediate before/after pair matters.
+// Each side has its own single-thread worker. Never restart the previous
+// position when control passes to the CPU.
 export class LiveAnalyst extends Analyst {
-  phase = 0;
+  live = true;
   schedule() {}
-  pause() {
-    this.phase++;
-    super.pause();
-  }
   inherit(ply) {
     if (reuseCandidateValue(this.g, ply)) this.update(ply, false);
   }
   playerTurn(ply) {
-    this.phase++;
-    this.stop(0);
-    this.ply = ply;
-    this.replay = false;
     this.paused = false;
     this.inherit(ply);
-    if (
-      !settled(this.g.scores[ply]) &&
-      Math.max(this.g.budgets[ply] || 0, this.attempts.get(ply) || 0) < 5
-    )
+    if (this.jobs[0]?.ply === ply) return;
+    this.stop(0);
+    if (!this.g.scores[ply]?.liveDone && !settled(this.g.scores[ply]) && !this.attempts.has(ply))
       this.start(0, ply, 5);
   }
   async cpuTurn(ply, deadline) {
-    const phase = ++this.phase;
-    this.ply = ply;
-    this.replay = false;
     this.paused = false;
-    const active = () => this.phase === phase && !this.paused;
-    const before = ply - 1;
-    const left = () => Math.max(0, deadline - performance.now());
-    // Reserve some time for obtaining the new position's candidates. A
-    // previous player-turn search can continue, but never beyond this cap.
-    const wait = async (job, limit) => {
-      if (!job) return;
-      let timer;
-      await Promise.race([
-        job.done,
-        new Promise((resolve) => {
-          timer = setTimeout(resolve, limit);
-        }),
-      ]);
-      clearTimeout(timer);
-      if (active() && this.jobs[0] === job) this.stop(0);
-    };
-    try {
-      if (this.jobs[0] && this.jobs[0].ply !== before) this.stop(0);
-      if (before >= 0 && ply % 2 === (this.g.side === "black" ? 1 : 0)) {
-        const beforeDeadline = performance.now() + Math.min(5000, left() / 2);
-        const beforeLeft = () =>
-          Math.max(0, beforeDeadline - performance.now());
-        if (this.jobs[0]) await wait(this.jobs[0], beforeLeft());
-        // If the player moved after the first search timed out, resume only
-        // for the immediate previous position within the reserved budget.
-        if (active() && !settled(this.g.scores[before]) && beforeLeft() >= 200)
-          await wait(this.start(0, before, beforeLeft() / 1000), beforeLeft());
-      }
-      if (!active()) return;
-      this.inherit(ply);
-      if (!settled(this.g.scores[ply]) && left() >= 100)
-        await wait(this.start(0, ply, Math.min(5000, left()) / 1000), left());
-    } finally {
-      if (active()) {
-        this.stop(0);
-        // MT stop is asynchronous. A CPU move must never leave the old
-        // position searching/draining. Retain only a genuinely idle engine.
-        if (this.runners[0].state !== "idle") this.runners[0].dispose?.();
-        this.update(ply, true);
-      }
-    }
+    if (this.jobs[0]?.ply !== ply - 1) this.stop(0);
+    this.inherit(ply);
+    const left = Math.min(5000, deadline - performance.now());
+    if (left > 0 && !this.g.scores[ply]?.liveDone && !settled(this.g.scores[ply]) && !this.attempts.has(ply))
+      this.start(1, ply, left / 1000);
+    const jobs = this.jobs.slice();
+    let timer;
+    await Promise.race([
+      Promise.all(jobs.map(j => j?.done)),
+      new Promise(resolve => { timer = setTimeout(resolve, Math.max(0, left)); }),
+    ]);
+    clearTimeout(timer);
+    jobs.forEach((j, i) => {
+      if (j && this.jobs[i] === j) this.stop(i);
+    });
   }
 }

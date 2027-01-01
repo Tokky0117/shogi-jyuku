@@ -8,7 +8,7 @@ import {
   styledMove,
 } from "../app/style-choice.js";
 import { opponent } from "../app/search.js";
-import { effectType, streak } from "../app/cutin.js";
+import { streak } from "../app/cutin.js";
 
 test("dan node schedules, styles and all-rounder draw", () => {
   for (const [style, ns] of [
@@ -87,15 +87,4 @@ test("move priorities and head-to-head streaks", () => {
   );
   assert.equal(streak(g, [loss, loss, { ...g, result: "引き分け" }, loss]), -2);
   assert.equal(streak(g, [g, loss]), 0);
-  const capture = { capturedPieceType: "pawn" },
-    promotion = { ...capture, promote: true };
-  assert.deepEqual(
-    [
-      effectType({}, false),
-      effectType(capture, false),
-      effectType(promotion, false),
-      effectType(promotion, true),
-    ],
-    ["land", "capture", "promote", "check"],
-  );
 });

@@ -39,7 +39,7 @@ for (const side of ["black", "white"]) {
     () => {
       scores[p - 1] = row(0, moves[p - 1]);
       scores[p] = current(100);
-      assert.equal(advice(game, p), "悪くない手だな。");
+      assert.equal(advice(game, p), "まずまずの局面だな");
       scores[p].inherited = true;
       assert.equal(advice(game, p), "まだ判断は保留だな。");
       scores[p] = current(99);

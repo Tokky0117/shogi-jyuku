@@ -160,18 +160,37 @@ test("CPU keeps one engine across two plies, isolates book and interrupted searc
     "position startpos moves 2g2f 8c8d", "go nodes 3066"]);
   w.emit("bestmove 2f2e");
   run(" moves 7g7f 3c3d");
-  assert.ok(w.dead);
-  workers[1].emit("readyok");
-  workers[1].emit("bestmove 2g2f");
+  assert.deepEqual(w.sent.at(-1), ["isready","usinewgame"]);
+  w.emit("readyok");
+  w.emit("bestmove 2g2f");
   run(" moves 7g7f 3c3d 2g2f 8c8d", {base:{move:"2f2e"}});
-  assert.ok(workers[1].dead);
-  workers[2].emit("readyok");
-  workers[2].emit("bestmove 2f2e");
-  assert.ok(workers[2].dead);
+  assert.equal(w.sent.at(-2).configureBook.base.move,"2f2e");
+  w.emit("readyok");
+  w.emit("bestmove 2f2e");
   run(" moves 7g7f 3c3d 2g2f 8c8d 2f2e 8d8e");
-  workers[3].emit("readyok");
+  assert.equal(w.sent.at(-2).configureBook,null);
+  w.emit("readyok");
   s.stop();
-  workers[3].emit("bestmove 7i7h");
-  assert.ok(workers[3].dead);
+  w.emit("bestmove 7i7h");
+  assert.equal(workers.length,1);
+  assert.ok(w.dead);
   assert.deepEqual(moves, ["7g7f","2f2e","2g2f","2f2e"]);
+});
+
+test("initialization is serialized through readyok and cancelled slots are skipped", t => {
+  const workers=[];
+  globalThis.Worker=class{
+    constructor(){workers.push(this)}
+    postMessage(){}
+    terminate(){}
+  };
+  const lanes=[new Search(),new Search(),new Search()];
+  t.after(()=>{ lanes.forEach(s=>s.dispose()); delete globalThis.Worker; });
+  lanes.forEach(s=>s.warm());
+  assert.equal(workers.length,1);
+  lanes[1].dispose();
+  workers[0].onmessage({data:"readyok"});
+  assert.equal(workers.length,2);
+  workers[1].onmessage({data:"readyok"});
+  assert.deepEqual(lanes.map(s=>s.state),["idle","off","idle"]);
 });

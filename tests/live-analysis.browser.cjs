@@ -20,6 +20,7 @@ async function setup(t, forceMiss = false) {
         });
       }
       postMessage(m,...rest){if(m?.init)log(this.id,"init",m);
+        if(m?.configureBook)log(this.id,"book",m.configureBook);
         if(Array.isArray(m)&&m.some(x=>x.startsWith("go ")))log(this.id,"go",m);
         return super.postMessage(m,...rest);
       }
@@ -47,10 +48,10 @@ async function humanMove(page) {
   await page.waitForFunction(()=>JSON.parse(localStorage.getItem("jyuku:playing")).moves.length===2);
   return (await page.evaluate(()=>performance.now()))-start;
 }
-test("live book hits use real score for CPU and never start evaluation engine",async t=>{
+test("live book hits use real score for CPU and skip evaluation searches",async t=>{
   const page=await setup(t);
   await page.waitForFunction(()=>JSON.parse(localStorage.getItem("jyuku:playing")).scores[0]?.book===true);
-  assert.equal(await page.evaluate(()=>window.workerLog.length),0);
+  assert.equal(await page.evaluate(()=>window.workerLog.filter(x=>x.event==="go").length),0);
   assert.match(await page.locator("#liveEval").innerText(),/★\s*\+44/);
   const elapsed=await humanMove(page);
   assert(elapsed<10300);
@@ -59,10 +60,11 @@ test("live book hits use real score for CPU and never start evaluation engine",a
   assert.deepEqual(g.moves,["7g7f","8c8d"]);
   assert.equal(g.scores[1].score,44);
   assert.match(await page.locator("#liveEval").innerText(),/★/);
-  assert.deepEqual(events.filter(x=>x.event==="init").map(x=>x.data.book.base),[{move:"8c8d",score:-44}]);
+  assert.deepEqual(events.flatMap(x=>x.data?.book?.base || (x.event==="book"?x.data.base:[])),[{move:"8c8d",score:-44}]);
 });
-test("early player move runs at most two searches and CPU waits for the evaluation lane",async t=>{
+test("player move overlaps CPU and both evaluation lanes",async t=>{
   const page=await setup(t,true);
+  await page.waitForFunction(()=>window.workerLog.filter(e=>e.event==="init").length===3);
   const elapsed=await humanMove(page);
   const events=await page.evaluate(()=>window.workerLog);
   const active=new Set(); let max=0;
@@ -71,10 +73,14 @@ test("early player move runs at most two searches and CPU waits for the evaluati
     if(e.event==="done"||e.event==="stop")active.delete(e.id);
     max=Math.max(max,active.size);
   }
-  const cpuGo=events.find(x=>x.event==="go"&&x.data.some(cmd=>/^go (nodes|infinite)/.test(cmd)));
+  const cpuGo=events.find(x=>x.event==="go"&&x.data.some(cmd=>/^go nodes 100$/.test(cmd)));
   const cpuDone=events.find(x=>x.id===cpuGo?.id&&(x.event==="done"||x.event==="stop"));
   assert(cpuGo&&cpuDone);
-  assert(max<=2);
+  assert(max<=3);
+  const evaluations=events.filter(x=>x.event==="go"&&x.data.includes("go nodes 300000"));
+  assert.equal(new Set(evaluations.map(e=>e.id)).size,2);
+  assert(evaluations.every(e=>e.data.includes("setoption name MultiPV value 1")));
+  assert(events.filter(x=>x.event==="init").every(x=>x.data.threads===1));
   assert(elapsed<10300, "response exceeded deadline: "+elapsed);
   assert(events.some(x=>x.id!==cpuGo.id&&x.time>=cpuDone.time&&(x.event==="done"||x.event==="stop")));
   console.log("response ms",Math.round(elapsed),"maximum active searches",max);

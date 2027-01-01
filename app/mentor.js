@@ -13,17 +13,8 @@ export function advice(g, ply, busy = false) {
     return score > 0 ? "こちらに詰み筋があるな。" : "相手に詰み筋があるな。";
   }
   if (!mine && ply > 0) {
-    const before = g.scores[ply - 1];
-    if (
-      settled(before) &&
-      !before.preview &&
-      before.unit === "cp" &&
-      before.pv?.[0] === g.moves[ply - 1] &&
-      score - sign * before.score >= 100
-    )
-      return "悪くない手だな。";
     const judgment = grade(g, ply);
-    if (judgment === "悪手") return "甘えた手だな。";
+    if (judgment === "大悪手" || judgment === "悪手") return "甘えた手だな。";
     if (judgment === "疑問手") return "いまいちな手だな。";
   }
   if (score >= 1000) return "これは勝ち切らないといけないな。";

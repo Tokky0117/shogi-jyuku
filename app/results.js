@@ -54,11 +54,3 @@ export function results(rows, months = 0, now = new Date()) {
     ...tally(games),
   };
 }
-// Compare unclipped scores from the perspective of the player who just moved.
-export function lost500(before, after, ply) {
-  return (
-    before != null &&
-    after != null &&
-    (before - after) * (ply % 2 ? 1 : -1) >= 500
-  );
-}

@@ -277,7 +277,6 @@ dialog button:focus-visible {
   background: #3f2518;
   color: #ffe2a4;
 }
-#setup #white i,
 .miniBoard .enemy {
   transform: rotate(180deg);
 }

@@ -58,38 +58,31 @@ test("book miss and unverified extreme values fall back to ordinary exploration"
   }
 });
 
-test("one live lane continues the previous position, then new candidates, and rejects stale results", async () => {
+test("two overlapping single PV evaluations never restart or stop on stability", async () => {
   const g = game();
   const a = new LiveAnalyst(g, () => {});
   const calls = stub(a);
   a.playerTurn(0);
-  const old = calls[0];
   g.moves.push("2g2f");
-  const done = a.cpuTurn(1, performance.now() + 2000);
-  assert.equal(calls.length, 1);
-  assert.equal(a.jobs[0].ply, 0);
-  assert.equal(a.jobs[1], null);
-  for (let d = 12; d <= 14; d++) old.progress(rows(d, 200));
-  await tick();
-  assert.equal(calls.length, 2);
-  assert.equal(calls[1].position, "position startpos moves 2g2f");
-  assert.equal(calls[1].slot, 0);
-  assert.equal(g.scores[1], undefined);
-  assert.equal(positionValue(g, 1).score, -200);
-  assert.equal(positionValue(g, 1).inherited, true);
-  assert.deepEqual(unpack(pack(g)).inherited, g.inherited);
-  assert.equal(grade(g, 1), "悪手");
-  old.progress(rows(30, 999));
-  assert.equal(g.scores[0].score, 200);
-  for (let d = 12; d <= 14; d++) calls[1].progress(rows(d, 190, ["3c3d","8c8d","4a3b"]));
+  const done = a.cpuTurn(1, performance.now() + 9700);
+  assert.deepEqual(calls.map(c => c.slot),[0,1]);
+  for (const c of calls) {
+    assert.equal(c.options.nodes,300000);
+    assert.equal(c.options.count,1);
+    assert.equal(c.options.threads,1);
+    assert(c.limit <= 5000);
+    for(let d=12;d<=14;d++) c.progress(rows(d,200,[c.slot ? "3c3d":"7g7f"]));
+    assert(a.jobs[c.slot]);
+    c.done(rows(15,200,[c.slot ? "3c3d":"7g7f"]),null,{completed:true});
+  }
   await done;
-  assert.equal(positionValue(g, 1).score, -190);
-  assert.equal(positionValue(g, 1).inherited, undefined);
-  assert.deepEqual(a.jobs, [null,null]);
-  assert.equal(a.runners[0].state, "off");
+  calls[0].progress(rows(30,999));
+  assert.equal(g.scores[0].score,200);
+  assert.equal(positionValue(g,1).score,-200);
+  assert.equal(grade(unpack(pack(g)),1),"悪手");
+  assert.deepEqual(a.jobs,[null,null]);
   a.pause();
 });
-
 test("live CPU-first deadline cancels old exploration even without a result", async () => {
   const g = game([], "white");
   const a = new LiveAnalyst(g, () => {});
@@ -98,7 +91,7 @@ test("live CPU-first deadline cancels old exploration even without a result", as
   await a.cpuTurn(0, start + 150);
   assert.equal(calls.length, 1);
   assert(performance.now() - start < 600);
-  assert.equal(a.runners[0].disposed, true);
+  assert.equal(a.runners[1].state, "stopping");
   assert.deepEqual(a.jobs, [null,null]);
   calls[0].progress(rows(21, 500));
   assert.equal(g.scores[0], undefined);
@@ -128,7 +121,7 @@ test("book and ordinary results compare in both directions; candidate value take
       lines:before.lines.map(r=>({...r,depth:18}))} : before;
     g.scores[1]=source ? after : {...after, book:false, depth:18, stable:true,
       lines:after.lines.map(r=>({...r,depth:18}))};
-    assert.equal(grade(g,1),"悪手");
+    assert.equal(grade(g,1),"大悪手");
     assert.deepEqual(summary(g).problems,[0]);
     g.scores[source ? 0 : 1].stable=false;
     assert.equal(judge(g,1).pending,true);
@@ -169,4 +162,23 @@ test("CPU worker receives real book score while self-made entry retains dummy 0"
   assert.match(writes.get("/user_book1.db"),/2g2f none -345 32 1/);
   assert.match(writes.get("/user_book1-000.db"),/7g7f none 0 32 1/);
   assert(commands.includes("setoption name BookEvalBlackLimit value -99999"));
+});
+
+test("failed third initialization shares the first evaluator within the existing deadline", async () => {
+  const g=game();
+  const a=new LiveAnalyst(g,()=>{});
+  const calls=stub(a);
+  a.runners[1].initFailed=true;
+  a.playerTurn(0);
+  g.moves.push("7g7f");
+  const done=a.cpuTurn(1,performance.now()+1000);
+  assert.equal(calls.length,1);
+  calls[0].done(rows(10,5,["7g7f"]),null,{completed:true});
+  await tick();
+  assert.equal(calls[1].slot,0);
+  assert(calls[1].limit<=1000);
+  calls[1].done(rows(10,1,["3c3d"]),null,{completed:false});
+  await done;
+  assert.equal(g.scores[1].liveDone,undefined);
+  a.pause();
 });

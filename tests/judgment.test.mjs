@@ -25,17 +25,17 @@ test("same numerical loss matters less in won and lost positions", () => {
   assert.equal(expected(0), 50);
   assert.equal(grade(game(0, -300), 1), "悪手");
   assert.equal(grade(game(0, -125), 1), "疑問手");
-  assert.equal(grade(game(0, -115), 1), "");
-  assert.equal(grade(game(2500, 2200), 1), "");
-  assert.equal(grade(game(-2200, -2500), 1), "");
-  assert.equal(grade(game(1000, 0), 1), "悪手");
-  assert.equal(grade(game(-700, -1700), 1), "悪手");
-  assert.equal(judge(game(0, -295), 1).borderline, true);
+  assert.equal(grade(game(0, -115), 1), "通常手");
+  assert.equal(grade(game(2500, 2200), 1), "通常手");
+  assert.equal(grade(game(-2200, -2500), 1), "通常手");
+  assert.equal(grade(game(1000, 0), 1), "大悪手");
+  assert.equal(grade(game(-700, -1700), 1), "大悪手");
+  assert.equal(judge(game(0, -245), 1).borderline, true);
 });
 test("use the played variation from the same depth, including as White", () => {
   const g = game();
   g.scores[0].lines = [line(0), line(-30, "7g7f")];
-  assert.equal(grade(g, 1), "");
+  assert.equal(grade(g, 1), "通常手");
   g.scores[0].lines[1].score = -500;
   g.scores[1].score = 0;
   assert.equal(grade(g, 1), "悪手");
@@ -52,12 +52,12 @@ test("matching the engine, a forced move or a recapture alone is insufficient", 
   const g = game();
   g.moves[0] = "2g2f";
   assert.ok(judge(g, 1).matched);
-  assert.equal(grade(g, 1), "");
+  assert.equal(grade(g, 1), "通常手");
   const best = g.scores[0];
   best.lines = [line(0), line(-50, "7g7f")];
-  assert.equal(grade(g, 1), "");
+  assert.equal(grade(g, 1), "通常手");
   best.lines[1].score = -190;
-  assert.equal(grade(g, 1), "好手");
+  assert.equal(grade(g, 1), "通常手");
   best.stable = false;
   assert.equal(grade(g, 1), "");
   best.stable = true;
@@ -69,16 +69,14 @@ test("matching the engine, a forced move or a recapture alone is insufficient", 
     stable: true,
     lines: [capture, line(190, "8c8d")],
   };
-  assert.equal(grade(g, 4), "");
+  assert.equal(grade(g, 4), "通常手");
 });
 test("insufficient and contradictory searches stay pending", () => {
   const g = game();
   for (const patch of [
     { stable: false },
     { depth: 7 },
-    { depth: 23 },
     { bound: true },
-    { score: 160 },
   ]) {
     g.scores[1] = { ...game().scores[1], ...patch };
     assert.ok(judge(g, 1).pending);
@@ -92,14 +90,14 @@ test("mate escape and allowance are distinct, distance alone is neutral", () => 
   g.scores[0].unit = "mate";
   g.scores[0].score = 5;
   assert.equal(judge(g, 1).reason, "詰みを逃した");
-  assert.equal(grade(g, 1), "悪手");
+  assert.equal(grade(g, 1), "大悪手");
   g.scores[1].unit = "mate";
   g.scores[1].score = 13;
-  assert.equal(grade(g, 1), "");
+  assert.equal(grade(g, 1), "通常手");
   g.scores[0].unit = "cp";
   g.scores[1].score = -13;
   assert.equal(judge(g, 1).reason, "詰みを許した");
-  assert.equal(grade(g, 1), "悪手");
+  assert.equal(grade(g, 1), "大悪手");
   g.scores[1].stable = false;
   assert.deepEqual(summary(g).problems, []);
 });
@@ -149,7 +147,7 @@ test("a hanging bishop is detected even while close alternatives trade places", 
   );
   assert.equal(g.scores[2].stable, false);
   assert.equal(g.scores[3].stable, false);
-  assert.equal(grade(g, 3), "悪手");
+  assert.equal(grade(g, 3), "大悪手");
   assert.deepEqual(summary(unpack(pack(g))).problems, [2]);
   feed(jobs.at(-1), 18, [122], ["2b5e"], ["8c8d", "4a3b"]);
   assert.deepEqual(summary(g).problems, []);

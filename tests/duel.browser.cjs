@@ -40,6 +40,7 @@ test("duel labels have identical geometry, skip, resume, all-rounder and effects
       ["あなた", "sente"],
     ],
   );
+  assert.equal(await p.locator(".gote").evaluate(el=>getComputedStyle(el,"::before").transform),"none");
   const current = () =>
     p.evaluate(() => JSON.parse(localStorage.getItem("jyuku:playing")));
   const style = (await current()).cpuStyle;
@@ -52,6 +53,6 @@ test("duel labels have identical geometry, skip, resume, all-rounder and effects
   assert.equal((await current()).cpuStyle, style);
   await p.tap('[data-square="7g"]');
   await p.tap('[data-square="7f"]');
-  assert.equal(await p.locator(".impact.land").count(), 1);
+  assert.equal(await p.locator(".impact.promote").count(), 1);
   assert.deepEqual(errors, []);
 });

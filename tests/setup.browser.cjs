@@ -60,7 +60,7 @@ test("CPU worker error automatically retries the same position with no normal-fa
     let cpuAttempts=0;
     window.Worker=class{
       postMessage(m){
-        if(m.init){
+        if(m.init || m.includes?.("isready")){
           this.cpu = m.book != null || m.threads===1;
           queueMicrotask(()=>this.onmessage?.({data:"readyok"}));
           return;
@@ -68,7 +68,7 @@ test("CPU worker error automatically retries the same position with no normal-fa
         if(!Array.isArray(m))return;
         const go=m.find(s=>s.startsWith("go "));
         if(!go)return;
-        if(go.startsWith("go nodes")){
+        if(go.startsWith("go nodes") && go!=="go nodes 300000"){
           const position=m.find(s=>s.startsWith("position "));
           window.events.push(position);
           if(++cpuAttempts===1) queueMicrotask(()=>this.onmessage?.({data:"error injected"}));

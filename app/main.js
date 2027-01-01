@@ -17,7 +17,7 @@ function toggleMark(g, ply) {
   return !has;
 }
 import { logEvent, flushDiagnostics, diagnosticText } from "./diagnostics.js";
-import { materials, results, tally, lost500 } from "./results.js";
+import { materials, results, tally } from "./results.js";
 import {
   Record,
   Position,
@@ -38,7 +38,7 @@ import {
 import { strategies } from "./strategies";
 const strategyName = (id) =>
   strategies[id] || (id === "none" ? "定跡なし" : "おまかせ");
-import { Search, levels, opponent, choose } from "./search.js";
+import { Search, threadCount, levels, opponent, choose } from "./search.js";
 import {
   discard,
   restore,
@@ -51,6 +51,7 @@ import {
 } from "./storage.js";
 import { Analyst, LiveAnalyst, grade, value } from "./analysis.js";
 import {
+  isBad,
   settled,
   positionValue,
   reuseCandidateValue,
@@ -116,7 +117,7 @@ let game,
 const normalCpuMs = 9800,
   hardCpuMs = 20000;
 logEvent("startup", {
-  version: "0.11.2",
+  version: "0.11.3",
   isolated: globalThis.crossOriginIsolated,
   navigation: performance.getEntriesByType("navigation")[0]?.type,
 });
@@ -336,8 +337,15 @@ function change(view) {
   }))
     $(id).hidden = view !== name;
 }
-let remaining, bookMarker;
+let remaining, bookMarker, standby;
+function takeStandby() {
+  const runners = standby;
+  standby = null;
+  return runners;
+}
 function leave(nextPage) {
+  if (nextPage !== "review" && nextPage !== "live")
+    takeStandby()?.forEach(r => r.dispose());
   skipCut();
   document.querySelectorAll(".impact").forEach((e) => e.remove());
   clearTimeout(wheelTimer);
@@ -357,7 +365,7 @@ function leave(nextPage) {
     // Finish marked positions and mistakes while browsing the index.
     const g = game;
     remaining = analyst;
-    remaining.pause();
+    remaining.pause(false);
     remaining.update = (_, done) => {
       if (done)
         archive(g).catch(() => notice("解析結果を保存できませんでした"));
@@ -612,12 +620,16 @@ async function resume(data) {
   $("name").textContent = person(game);
   if (moving && !actor) blink();
 
+  analyst = new LiveAnalyst(game, update, { ...analysisOptions, runners: takeStandby() });
+  if (!document.hidden) {
+    cpu.warm();
+    for (const runner of analyst.runners) runner.warm();
+  }
   if (intro && moving && !document.hidden) {
     render();
     await duel(data);
     if (game !== data || screen !== "live") return;
   }
-  analyst = new LiveAnalyst(game, update, analysisOptions);
   if (!data.cpuStyle) {
     data.cpuStyle = styleFor(data.rival);
     if (save() === false) return;
@@ -764,8 +776,7 @@ function play(move) {
   logEvent("live-position", { ply: index });
   if (save() !== false) {
     advance(since);
-    if (game.effects && !reduceMotion() && !document.hidden && ongoing())
-      moveEffect(move, record.position);
+    if (game.effects && !reduceMotion() && !document.hidden) moveEffect(move);
   }
 }
 function advance(since = performance.now()) {
@@ -903,8 +914,11 @@ async function finish(winner, reason) {
   if (!ongoing()) return;
   const token = ++epoch,
     g = game;
+  const revealAt = performance.now() + (reason === "詰み" ? 500 : 0);
   cpu.dispose();
-  analyst.pause();
+  analyst.pause(false);
+  standby = analyst.runners;
+  analyst.runners = [new Search(), new Search()];
   clearTimeout(saveTimer);
   saveTimer = null;
   g.finished = Date.now();
@@ -921,6 +935,8 @@ async function finish(winner, reason) {
   } catch {
     /* Still try the independent IndexedDB write. */
   }
+  $("table").inert = true;
+  drawBoard();
   outcomePending = true;
   try {
     await persistArchive(g);
@@ -931,6 +947,14 @@ async function finish(winner, reason) {
     outcomePending = false;
   }
   if (token !== epoch) return;
+  if (outcomeSaved && !document.hidden && standby) {
+    standby[0].warm(threadCount(navigator.hardwareConcurrency || 1, true));
+    standby[1].warm();
+  }
+  if (revealAt > performance.now())
+    await new Promise(resolve => setTimeout(resolve, revealAt - performance.now()));
+  if (token !== epoch) return;
+  $("table").inert = false;
   const cut = outcomeSaved && g.effects && !reduceMotion() && !document.hidden;
   if (actor && winner && cut) {
     clearTimeout(flashTimer);
@@ -1069,15 +1093,15 @@ function reactToMove() {
   const mine =
     index % 2 === (game.side === "black" ? 1 : 0) ? index : index - 1;
   const verdict = grade(game, mine);
-  if (!game.effects || mine <= flashed || !verdict) return;
+  if (!game.effects || mine <= flashed || !verdict || verdict === "通常手") return;
   flashed = mine;
   const mood =
-    verdict === "悪手" ? "smile" : verdict === "疑問手" ? "" : "surprise";
+    isBad(verdict) ? "smile" : "";
   const stage = $("stage");
   stage.classList.remove("smile", "surprise");
   if (mood) {
     stage.classList.add(mood);
-    actor?.react(verdict === "好手");
+    actor?.react(false);
   }
   stage.dataset.verdict = verdict;
   $("last").textContent = verdict;
@@ -1183,7 +1207,7 @@ function openReview(data, ply) {
     }),
   );
   reviewRecord = buildRecord(game);
-  analyst = new Analyst(game, update, analysisOptions);
+  analyst = new Analyst(game, update, { ...analysisOptions, runners: takeStandby() });
   seek(ply);
 }
 function centerMove(ply = index) {
@@ -1297,7 +1321,7 @@ function plot() {
       line(x(i - 1), y(scores[i - 1]), x(i), y(scores[i]), "#61422a", 1.6);
     ctx.fillStyle = "#61422a";
     ctx.fillRect(x(i) - 1.3, y(scores[i]) - 1.3, 2.6, 2.6);
-    if (lost500(scores[i - 1], scores[i], i)) bad.push(i);
+    if (isBad(grade(game, i))) bad.push(i);
   }
   for (const i of bad) {
     ctx.beginPath();
@@ -1311,10 +1335,10 @@ function plot() {
   if (bad.length && h > 100) {
     ctx.fillStyle = "#9e3624";
     ctx.textBaseline = "top";
-    ctx.fillText("● 500点以上の損失", w - 6, 3);
+    ctx.fillText("● 悪手・大悪手", w - 6, 3);
   }
   c.ariaLabel =
-    "先手の評価値グラフ。500点以上の損失 " +
+    "先手の評価値グラフ。悪手・大悪手 " +
     (bad.length ? bad.join("、") + "手目" : "なし");
 }
 function scrub(e) {
@@ -1329,7 +1353,8 @@ function scrub(e) {
 }
 $("graph").onpointerdown = (e) => {
   if (!e.isPrimary) return;
-  analyst.pause();
+  clearTimeout(wheelTimer);
+  analyst.paused = true;
   dragId = e.pointerId;
   $("graph").setPointerCapture(dragId);
   scrub(e);
@@ -1377,7 +1402,8 @@ function renderInfo() {
   $("reviewAdvice").textContent = variation
     ? "読み筋を一手ずつ確かめよう。"
     : advice(game, index, busy);
-  $("comment").textContent = grade(game, index);
+  const verdict = grade(game, index);
+  $("comment").textContent = verdict === "通常手" ? "" : verdict;
   $("pins").hidden = !game.marks.length;
   $("pins").textContent = "付箋へ";
   pressed($("savePoint"), game.marks.includes(index));
@@ -1944,7 +1970,7 @@ $("resign").onclick = () => {
   epoch++;
   cpuBookController?.abort();
   cpu.dispose();
-  analyst?.pause();
+  analyst?.pause(false);
   const cancel = () => {
     if (ongoing() && !document.hidden) {
       cpuStatus = "";
@@ -2092,6 +2118,7 @@ document.addEventListener("visibilitychange", () => {
     }
     analyst?.pause();
     remaining?.pause();
+    takeStandby()?.forEach(r => r.dispose());
   } else if (analyst && (screen !== "live" || ongoing())) {
     if (screen === "live") {
       if (!saveBlocked && !$("confirmDialog").open) {

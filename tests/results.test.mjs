@@ -5,19 +5,21 @@ import {
   tally,
   materials,
   periodStart,
-  lost500,
 } from "../app/results.js";
 import { summary, pack, unpack } from "../app/codec.js";
 test("each material has two opponents", () => {
   for (const skin of ["hinoki", "kaya", "marble", "lacquer"])
     assert.equal(materials.filter((x) => x === skin).length, 2);
 });
-test("graph compares unclamped values, both sides and the exact 500 point boundary", () => {
-  assert.ok(lost500(3000, 2500, 1));
-  assert.ok(lost500(-3000, -2500, 2));
-  assert.ok(!lost500(500, 1, 1));
-  assert.ok(!lost500(800, -40, 2));
-  assert.ok(!lost500(null, 500, 2));
+import { classify, symmetricLoss, isBad, expected } from "../app/judgment.js";
+test("symmetric loss, cap and exact thresholds", () => {
+  assert.deepEqual([4.999,5,9.999,10,19.999,20].map(classify),
+    ["通常手","疑問手","疑問手","悪手","悪手","大悪手"]);
+  assert.equal(symmetricLoss(-950,-1250), symmetricLoss(950,650));
+  assert.equal(symmetricLoss(3000,2500), expected(2000)-expected(1500));
+  assert(!isBad(classify(symmetricLoss(3000,2500))));
+  assert(isBad(classify(symmetricLoss(0,-250))));
+  assert(isBad(classify(symmetricLoss(0,-550))));
 });
 test("periods use local calendar months and include the boundary", () => {
   const now = new Date(2024, 4, 31, 10);
