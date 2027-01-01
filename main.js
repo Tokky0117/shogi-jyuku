@@ -1941,8 +1941,8 @@ var Position = class _Position {
    * SFEN形式の文字列から局面を生成します。
    */
   static newBySFEN(sfen) {
-    const position = new _Position();
-    return position.resetBySFEN(sfen) ? position : null;
+    const position2 = new _Position();
+    return position2.resetBySFEN(sfen) ? position2 : null;
   }
   isMovable(from, to) {
     const dx = to.x - from.x;
@@ -1978,22 +1978,22 @@ var Position = class _Position {
    * 別のオブジェクトからコピーします。
    * @param position
    */
-  copyFrom(position) {
-    this._board.copyFrom(position._board);
-    this._color = position.color;
-    this._blackHand.copyFrom(position._blackHand);
-    this._whiteHand.copyFrom(position._whiteHand);
+  copyFrom(position2) {
+    this._board.copyFrom(position2._board);
+    this._color = position2.color;
+    this._blackHand.copyFrom(position2._blackHand);
+    this._whiteHand.copyFrom(position2._whiteHand);
   }
   /**
    * クローンを生成します。
    */
   clone() {
-    const position = new _Position();
-    position.copyFrom(this);
-    return position;
+    const position2 = new _Position();
+    position2.copyFrom(this);
+    return position2;
   }
 };
-function countExistingPieces(position) {
+function countExistingPieces(position2) {
   const result = {
     pawn: 0,
     lance: 0,
@@ -2011,21 +2011,21 @@ function countExistingPieces(position) {
     dragon: 0
   };
   Square.all.forEach((square2) => {
-    const piece = position.board.at(square2);
+    const piece = position2.board.at(square2);
     if (piece) {
       result[piece.type] += 1;
     }
   });
-  position.blackHand.forEach((pieceType, n) => {
+  position2.blackHand.forEach((pieceType, n) => {
     result[pieceType] += n;
   });
-  position.whiteHand.forEach((pieceType, n) => {
+  position2.whiteHand.forEach((pieceType, n) => {
     result[pieceType] += n;
   });
   return result;
 }
-function countNotExistingPieces(position) {
-  const existed = countExistingPieces(position);
+function countNotExistingPieces(position2) {
+  const existed = countExistingPieces(position2);
   return {
     pawn: 18 - existed.pawn - existed.promPawn,
     lance: 4 - existed.lance - existed.promLance,
@@ -2063,35 +2063,35 @@ function invadingPieces(board, color) {
     return piece?.color === color && piece?.type !== PieceType.KING;
   }).map((square2) => board.at(square2));
 }
-function countJishogiDeclarationPoint(position, color) {
+function countJishogiDeclarationPoint(position2, color) {
   let point = 0;
-  for (const piece of invadingPieces(position.board, color)) {
+  for (const piece of invadingPieces(position2.board, color)) {
     const type = piece.unpromoted().type;
     point += type === PieceType.BISHOP || type === PieceType.ROOK ? 5 : 1;
   }
-  const hand = position.hand(color);
+  const hand = position2.hand(color);
   point += hand.count(PieceType.PAWN) + hand.count(PieceType.LANCE) + hand.count(PieceType.KNIGHT) + hand.count(PieceType.SILVER) + hand.count(PieceType.GOLD) + hand.count(PieceType.BISHOP) * 5 + hand.count(PieceType.ROOK) * 5;
   if (color === Color.WHITE) {
-    const notExisting = countNotExistingPieces(position);
+    const notExisting = countNotExistingPieces(position2);
     point += notExisting.pawn + notExisting.lance + notExisting.knight + notExisting.silver + notExisting.gold + notExisting.bishop * 5 + notExisting.rook * 5;
   }
   return point;
 }
-function judgeJishogiDeclaration(rule, position, color) {
-  if (position.color !== color) {
+function judgeJishogiDeclaration(rule, position2, color) {
+  if (position2.color !== color) {
     return JishogiDeclarationResult.LOSE;
   }
-  const king = position.board.findKing(color);
+  const king = position2.board.findKing(color);
   if (!king || !isPromotableRank(color, king.rank)) {
     return JishogiDeclarationResult.LOSE;
   }
-  if (position.board.isChecked(color)) {
+  if (position2.board.isChecked(color)) {
     return JishogiDeclarationResult.LOSE;
   }
-  if (invadingPieces(position.board, color).length < 10) {
+  if (invadingPieces(position2.board, color).length < 10) {
     return JishogiDeclarationResult.LOSE;
   }
-  const point = countJishogiDeclarationPoint(position, color);
+  const point = countJishogiDeclarationPoint(position2, color);
   if (rule === JishogiDeclarationRule.GENERAL24) {
     return point >= 31 ? JishogiDeclarationResult.WIN : point >= 24 ? JishogiDeclarationResult.DRAW : JishogiDeclarationResult.LOSE;
   }
@@ -2221,9 +2221,9 @@ function formatSpecialMove(move, color) {
   }
   return specialMoveToDisplayStringMap[moveType];
 }
-function getDirectionModifier(move, position) {
+function getDirectionModifier(move, position2) {
   const piece = new Piece(move.color, move.pieceType);
-  const others = position.listAttackersByPiece(move.to, piece).filter((square2) => {
+  const others = position2.listAttackersByPiece(move.to, piece).filter((square2) => {
     return !(move.from instanceof Square) || !square2.equals(move.from);
   });
   if (move.from instanceof Square) {
@@ -2280,7 +2280,7 @@ function getDirectionModifier(move, position) {
   }
   return "";
 }
-function formatMove(position, move, opt) {
+function formatMove(position2, move, opt) {
   let ret = "";
   switch (move.color) {
     case Color.BLACK:
@@ -2297,7 +2297,7 @@ function formatMove(position, move, opt) {
     ret += rankToKanji(move.to.rank);
   }
   ret += pieceTypeToStringForMove(move.pieceType);
-  ret += getDirectionModifier(move, position);
+  ret += getDirectionModifier(move, position2);
   if (move.from instanceof Square) {
     if (move.promote) {
       ret += "\u6210";
@@ -2510,7 +2510,7 @@ var NodeImpl = class _NodeImpl {
       }
     }
   }
-  static newRootEntry(position) {
+  static newRootEntry(position2) {
     return new _NodeImpl(
       0,
       // ply
@@ -2520,7 +2520,7 @@ var NodeImpl = class _NodeImpl {
       // branchIndex
       true,
       // activeBranch
-      position.color,
+      position2.color,
       // color
       specialMove(SpecialMoveType.START),
       // move
@@ -2528,7 +2528,7 @@ var NodeImpl = class _NodeImpl {
       // isCheck
       "\u958B\u59CB\u5C40\u9762",
       // displayText
-      position.sfen
+      position2.sfen
     );
   }
 };
@@ -2548,9 +2548,9 @@ var Record = class _Record {
   };
   onRemoveNode = () => {
   };
-  constructor(position) {
+  constructor(position2) {
     this.metadata = new RecordMetadata();
-    this._initialPosition = position ? position.clone() : new Position();
+    this._initialPosition = position2 ? position2.clone() : new Position();
     this._position = this.initialPosition.clone();
     this._first = NodeImpl.newRootEntry(this._initialPosition);
     this._current = this._first;
@@ -2632,10 +2632,10 @@ var Record = class _Record {
    * 指定した局面で棋譜を初期化します。
    * @param position
    */
-  clear(position) {
+  clear(position2) {
     this.metadata = new RecordMetadata();
-    if (position) {
-      this._initialPosition = position.clone();
+    if (position2) {
+      this._initialPosition = position2.clone();
     }
     this._position = this.initialPosition.clone();
     this._first = NodeImpl.newRootEntry(this._initialPosition);
@@ -3112,8 +3112,8 @@ var Record = class _Record {
    * 現在の局面まで(Record.current着手後を含む)に指定された局面が何回現れたかを返します。
    * @param position
    */
-  getRepetitionCount(position) {
-    return this.repetitionCounts[position.sfen] || 0;
+  getRepetitionCount(position2) {
+    return this.repetitionCounts[position2.sfen] || 0;
   }
   /**
    * 連続王手の千日手かどうかを判定します。
@@ -3154,7 +3154,7 @@ var Record = class _Record {
   getUSI(opts) {
     const sfen = this.initialPosition.sfen;
     const useStartpos = opts?.startpos !== false && sfen === InitialPositionSFEN.STANDARD;
-    const position = "position " + (useStartpos ? "startpos" : "sfen " + this.initialPosition.sfen);
+    const position2 = "position " + (useStartpos ? "startpos" : "sfen " + this.initialPosition.sfen);
     const moves = [];
     for (let p = this.first; ; p = p.next) {
       while (!p.activeBranch) {
@@ -3180,9 +3180,9 @@ var Record = class _Record {
       }
     }
     if (moves.length === 0) {
-      return position;
+      return position2;
     }
-    return [position, "moves"].concat(moves).join(" ");
+    return [position2, "moves"].concat(moves).join(" ");
   }
   /**
    * 現在の局面のSFEN形式の文字列を返します。
@@ -3376,14 +3376,14 @@ var Record = class _Record {
       return new InvalidUSIError(data);
     }
     const movesIndex = sections.length === 3 || sections[3] === "moves" ? 3 : 4;
-    const position = Position.newBySFEN(sections.slice(0, movesIndex).join(" "));
-    if (!position) {
+    const position2 = Position.newBySFEN(sections.slice(0, movesIndex).join(" "));
+    if (!position2) {
       return new InvalidUSIError(data);
     }
-    return _Record.newByUSIFromMoves(sections.slice(movesIndex).join(" "), position);
+    return _Record.newByUSIFromMoves(sections.slice(movesIndex).join(" "), position2);
   }
-  static newByUSIFromMoves(data, position) {
-    const record2 = new _Record(position);
+  static newByUSIFromMoves(data, position2) {
+    const record2 = new _Record(position2);
     if (data.length === 0) {
       return record2;
     }
@@ -3436,11 +3436,11 @@ var Record = class _Record {
       return new Error("USEN must have at least 2 sections.");
     }
     const sfen = sections[0].replace(/_/g, "/").replace(/\./g, " ").replace(/z/g, "+");
-    const position = sfen === "" ? new Position() : Position.newBySFEN(sfen + " 1");
-    if (!position) {
+    const position2 = sfen === "" ? new Position() : Position.newBySFEN(sfen + " 1");
+    if (!position2) {
       return new Error("Invalid SFEN in USEN.");
     }
-    const record2 = new _Record(position);
+    const record2 = new _Record(position2);
     let activeNode = record2.first;
     for (let si = 1; si < sections.length; si++) {
       const [n, moves, special] = sections[si].split(".");
@@ -3916,8 +3916,8 @@ var values = {
 var power = (n) => n ? (6365 - 5341 * 0.8525 ** (n - 1)) / 1024 : 0;
 var attack = (n) => [0, 0.0276, 0.0298][Math.min(2, n)];
 var guard = (n) => [0, 81e-4, 0.0105][Math.min(2, n)];
-function styleScore(position, usi, style) {
-  const p = position.clone(), us = p.color, move = p.createMoveByUSI(usi);
+function styleScore(position2, usi, style) {
+  const p = position2.clone(), us = p.color, move = p.createMoveByUSI(usi);
   if (!move || !p.isValidMove(move) || !p.doMove(move)) return NaN;
   const offensive = style === "attack";
   const king = p.board.findKing(offensive ? reverseColor(us) : us);
@@ -3957,6 +3957,383 @@ function styledMove(rows, best, level, style, p) {
   if (!withinBudget(level, a.score, gap2)) return best;
   const diff = styleScore(p, b.pv[0], style) - styleScore(p, best, style);
   return gap2 < 5 * Math.max(0, diff) ? b.pv[0] : best;
+}
+
+// app/diagnostics.js
+var key = "jyuku:diagnostics";
+var events = [];
+try {
+  events = JSON.parse(localStorage.getItem(key) || "[]");
+  if (!Array.isArray(events)) events = [];
+} catch {
+}
+var session = Date.now().toString(36);
+var timer;
+function logEvent(event, detail = {}) {
+  events.push({ at: (/* @__PURE__ */ new Date()).toISOString(), session, event, ...detail });
+  events = events.slice(-750);
+  if ([
+    "live-position",
+    "cpu-start",
+    "cpu-result",
+    "worker-restart",
+    "worker-start",
+    "resume-live",
+    "error",
+    "rejection",
+    "test-end"
+  ].includes(event))
+    return flushDiagnostics();
+  if (!timer) timer = setTimeout(flushDiagnostics, 750);
+}
+function flushDiagnostics() {
+  clearTimeout(timer);
+  timer = null;
+  try {
+    localStorage.setItem(key, JSON.stringify(events));
+  } catch {
+  }
+}
+function diagnosticText() {
+  return JSON.stringify(
+    { app: "v0.11.2", userAgent: navigator.userAgent, events },
+    null,
+    2
+  );
+}
+
+// app/search.js
+var parallelUnavailable = false;
+function threadCount(cores, replay) {
+  const spare = cores - (replay ? 1 : 2);
+  return spare >= 4 ? 4 : spare >= 2 ? 2 : 1;
+}
+function canReuse(previous, position2) {
+  if (!previous?.best) return false;
+  const gap2 = previous.position === "position startpos" ? " moves " : " ";
+  return position2 === previous.position + gap2 + previous.best;
+}
+function parseInfo(line) {
+  const match = line.match(
+    /depth (\d+).*?multipv (\d+) score (cp|mate) ([-+]?\d+|[-+]) .*?pv (.+)/
+  );
+  if (!match) return;
+  const [, depth, rank, unit, raw, moves] = match;
+  return {
+    rank: +rank,
+    bound: line.includes("bound"),
+    depth: +depth,
+    unit,
+    score: raw === "-" ? -1 : raw === "+" ? 1 : Number(raw),
+    pv: moves.trim().split(/\s+/).slice(0, 16)
+  };
+}
+var Search = class {
+  dispose() {
+    clearTimeout(this.timer);
+    clearTimeout(this.watch);
+    if (this.worker)
+      logEvent("worker-stop", { threads: this.threads, state: this.state });
+    this.worker?.terminate();
+    this.worker = this.active = this.previous = null;
+    this.cpuReady = false;
+    this.state = "off";
+  }
+  stop() {
+    const job = this.active;
+    if (!job) return;
+    clearTimeout(this.timer);
+    this.active = null;
+    if (!job.options.analysis) return this.dispose();
+    if (this.state !== "searching") return;
+    logEvent("eval-stop", { threads: this.threads });
+    if (this.threads === 1) return this.dispose();
+    this.state = "stopping";
+    this.worker.postMessage(["stop"]);
+    this.watch = setTimeout(() => this.restart(), 600);
+  }
+  restart(cause = "watchdog") {
+    logEvent("worker-restart", { cause, threads: this.threads, state: this.state });
+    const job = this.active;
+    const multi = this.threads > 1;
+    this.dispose();
+    if (multi) parallelUnavailable = true;
+    if (!job) return;
+    if (multi && job.deadline > performance.now() + 100) {
+      this.run(
+        job.position,
+        job.options,
+        job.done,
+        job.progress,
+        job.fail,
+        job.deadline - performance.now()
+      );
+    } else job.fail();
+  }
+  run(position2, options2, done, progress, fail, limit = 1e4) {
+    this.stop();
+    const threads = options2.analysis && !parallelUnavailable && globalThis.crossOriginIsolated && typeof SharedArrayBuffer !== "undefined" ? options2.threads || 1 : 1;
+    const reuseCPU = this.cpuReady && !options2.analysis && !options2.book && this.state === "idle" && this.followsCpuTurn(position2);
+    if (this.worker && (threads !== this.threads || (options2.analysis ? this.cpuReady : !reuseCPU)))
+      this.dispose();
+    const job = this.active = {
+      started: performance.now(),
+      reused: !!reuseCPU,
+      position: position2,
+      options: options2,
+      done,
+      progress,
+      fail,
+      deadline: performance.now() + limit,
+      rows: [],
+      latest: []
+    };
+    this.timer = setTimeout(() => {
+      if (this.active !== job) return;
+      if (this.usable(job)) return this.finish();
+      if (!options2.hardLimit) return this.restart();
+      job.overdue = true;
+      this.timer = setTimeout(
+        () => {
+          if (this.active === job) this.restart();
+        },
+        Math.max(0, options2.hardLimit - limit)
+      );
+    }, limit);
+    if (this.worker) {
+      if (reuseCPU) this.go();
+      else if (this.state === "idle") this.prepare();
+      return;
+    }
+    this.threads = threads;
+    this.state = "init";
+    try {
+      const worker = this.worker = new Worker("./engine.js");
+      logEvent("worker-start", { threads, analysis: !!options2.analysis });
+      worker.onerror = (event) => {
+        if (worker === this.worker) this.restart(event?.message || "worker-error");
+      };
+      worker.onmessage = ({ data }) => {
+        if (worker === this.worker) this.receive(data);
+      };
+      if (threads > 1)
+        this.watch = setTimeout(
+          () => this.restart(),
+          Math.min(3500, limit * 0.65)
+        );
+      worker.postMessage({ init: true, threads, book: options2.book });
+    } catch (error) {
+      this.restart(String(error));
+    }
+  }
+  followsCpuTurn(position2) {
+    const last = this.previous?.position;
+    if (!last) return false;
+    const prefix = last + (last === "position startpos" ? " moves " : " ");
+    return position2.startsWith(prefix) && /^\S+ \S+$/.test(position2.slice(prefix.length));
+  }
+  prepare() {
+    const job = this.active;
+    if (!job) return;
+    if (canReuse(this.previous, job.position)) return this.go();
+    this.state = "reset";
+    this.previous = null;
+    this.worker.postMessage(["isready", "usinewgame"]);
+  }
+  go() {
+    const { position: position2, options: options2, deadline } = this.active;
+    this.active.goAt = performance.now();
+    this.state = "searching";
+    this.previous = { position: position2 };
+    if (options2.analysis) logEvent("eval-go", { threads: this.threads });
+    const go = options2.analysis ? "movetime " + Math.max(1, Math.floor(deadline - performance.now() - 80)) : options2.go;
+    this.worker.postMessage([
+      "setoption name MultiPV value " + options2.count,
+      position2,
+      "go " + go
+    ]);
+  }
+  usable(job) {
+    return !!job.latest[0]?.pv[0] && (!job.options.acceptMove || job.options.acceptMove(job.latest[0].pv[0]));
+  }
+  finish(move) {
+    const job = this.active;
+    const rows = job.latest;
+    const rawBest = move;
+    const now = performance.now();
+    if (job.options.acceptMove && move && !job.options.acceptMove(move))
+      move = void 0;
+    const usable = this.usable(job);
+    if (!job.options.analysis && !job.options.book && move && this.state === "idle" && move !== "resign" && move !== "win") {
+      clearTimeout(this.timer);
+      this.active = null;
+      this.cpuReady = true;
+    } else {
+      this.stop();
+    }
+    if (!move && !usable) return job.fail();
+    const stats = job.options.analysis ? void 0 : {
+      requested: Number(job.options.go?.split(" ")[1]) || null,
+      reused: job.reused,
+      initMs: Math.round(job.goAt - job.started),
+      searchMs: Math.round(now - job.goAt),
+      bestmove: rawBest || null,
+      reason: move ? "bestmove" : rawBest ? "invalid-bestmove" : "deadline-pv",
+      ...job.metrics
+    };
+    job.done(rows, move || rows[0].pv[0], stats);
+  }
+  receive(data) {
+    if (data.startsWith("error")) return this.restart(data);
+    if (data === "readyok") {
+      clearTimeout(this.watch);
+      this.state = "idle";
+      if (this.active) this.go();
+      return;
+    }
+    if (data.startsWith("bestmove")) {
+      clearTimeout(this.watch);
+      const draining = this.state === "stopping";
+      this.state = "idle";
+      if (draining) return this.prepare();
+      if (this.active?.options.analysis) logEvent("eval-done");
+      if (this.active) this.finish(data.split(" ")[1]);
+      return;
+    }
+    const job = this.active;
+    if (!job || this.state !== "searching") return;
+    if (!job.options.analysis && data.startsWith("info depth")) {
+      const field = (key3) => Number(data.match(new RegExp(" " + key3 + " ([0-9]+)"))?.[1] ?? NaN);
+      job.metrics = {
+        nodes: field("nodes"),
+        nps: field("nps"),
+        depth: field("depth"),
+        engineMs: field("time"),
+        mate: data.includes("score mate ")
+      };
+    }
+    const row = parseInfo(data);
+    if (!row || row.rank > job.options.count) return;
+    if (row.rank === 1) {
+      job.rows = [];
+      if (job.options.acceptMove && !job.options.acceptMove(row.pv[0])) return;
+    }
+    if (row.bound || row.rank !== job.rows.length + 1 || row.rank > 1 && row.depth !== job.rows[0].depth)
+      return;
+    if (row.rank === 1) this.previous.best = row.pv[0];
+    job.rows.push(row);
+    job.latest = job.rows.slice();
+    job.progress?.(job.latest);
+    if (this.active === job && job.overdue && this.usable(job)) this.finish();
+  }
+};
+var levels = [
+  "3\u7D1A",
+  "2\u7D1A",
+  "1\u7D1A",
+  "\u521D\u6BB5",
+  "\u4E8C\u6BB5",
+  "\u4E09\u6BB5",
+  "\u56DB\u6BB5",
+  "\u4E94\u6BB5",
+  "\u516D\u6BB5"
+];
+function opponent(level, style = "best") {
+  const nodes = level < 3 ? [100, 250, 550][level] : (style === "best" ? [3066, 3422, 3989, 4690, 5571, 6700] : [3465, 3862, 4508, 5284, 6214, 7330])[level - 3];
+  return { count: level < 3 ? 4 : 2, go: "nodes " + nodes };
+}
+function choose(rows, best, level, style, p) {
+  if (level >= 3) return styledMove(rows, best, level, style, p);
+  if (rows.length < 2 || rows[0].unit === "mate") return best;
+  const choices = rows.filter(
+    (r) => r.unit === "cp" && r.score >= rows[0].score - [320, 210, 120][level]
+  );
+  if (!choices.length || Math.random() < [0.3, 0.45, 0.6][level]) return best;
+  return choices[Math.floor(Math.random() * choices.length)].pv[0];
+}
+
+// app/cpu-test.js
+var position = "position startpos moves 2g2f 9c9d 2f2e 4a3b 9g9f 8c8d 7g7f 8d8e 8h7g 3c3d 7i6h 1c1d 1g1f 2b7g+ 6h7g 3a2b 3i3h 7a7b 3g3f 6c6d 2i3g 7b6c 5i6h 2b3c 3g4e 3c4d 4g4f B*1c 3h3g 4d4e 4f4e N*6e S*6f 6e7g+ 6f7g 2a3c N*5e 6c5d 4e4d 5d5e 2e2d";
+async function sample(parallel, signal) {
+  const cpu2 = new Search(), evaluator = new Search();
+  let cancel, active = false;
+  const abort = () => cancel(new Error("\u4E2D\u6B62"));
+  signal.addEventListener("abort", abort);
+  try {
+    if (parallel) await new Promise((resolve, reject) => {
+      cancel = reject;
+      const end = () => {
+        active = false;
+        reject(new Error("\u4E26\u884C\u63A2\u7D22\u3092\u958B\u59CB\u3067\u304D\u307E\u305B\u3093"));
+      };
+      evaluator.run(
+        position,
+        {
+          analysis: true,
+          count: 3,
+          threads: threadCount(navigator.hardwareConcurrency || 1, false)
+        },
+        end,
+        () => {
+          active = true;
+          resolve();
+        },
+        end,
+        15e3
+      );
+    });
+    return await new Promise((resolve, reject) => {
+      cancel = reject;
+      cpu2.run(position, { ...opponent(8), hardLimit: 2e4 }, (_, move, stats) => {
+        const row = {
+          parallel,
+          move,
+          ...stats,
+          evalThreads: evaluator.threads || 0,
+          overlap: active && evaluator.state === "searching"
+        };
+        logEvent("test-sample", row);
+        if (!stats.bestmove || !(stats.nodes >= stats.requested) || parallel && !row.overlap)
+          reject(new Error("\u6E2C\u5B9A\u6761\u4EF6\u672A\u9054\u3002\u8A3A\u65AD\u30ED\u30B0\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044"));
+        else resolve(row);
+      }, null, () => reject(new Error("CPU\u63A2\u7D22\u5931\u6557")), 9800);
+    });
+  } finally {
+    signal.removeEventListener("abort", abort);
+    cpu2.dispose();
+    evaluator.dispose();
+  }
+}
+function installTest(button2, status) {
+  const label2 = button2.textContent;
+  let controller;
+  const stop = () => controller?.abort();
+  window.addEventListener("hashchange", stop);
+  window.addEventListener("pagehide", stop);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) stop();
+  });
+  button2.onclick = async () => {
+    if (controller) return stop();
+    controller = new AbortController();
+    button2.textContent = "\u30C6\u30B9\u30C8\u4E2D\u6B62";
+    const rows = [];
+    logEvent("test-start", { nodes: 6700, ply: 41 });
+    try {
+      for (const parallel of [false, true, true, false]) {
+        status.textContent = (parallel ? "\u4E26\u884C" : "\u5358\u72EC") + " \u6E2C\u5B9A\u4E2D " + (rows.length + 1) + "/4";
+        rows.push(await sample(parallel, controller.signal));
+      }
+      const avg = (i, j) => Math.round((rows[i].searchMs + rows[j].searchMs) / 2);
+      status.textContent = "\u5E73\u5747\u63A2\u7D22\u6642\u9593\u3000\u5358\u72EC " + avg(0, 3) + "ms \uFF0F \u4E26\u884C " + avg(1, 2) + "ms\u3000" + (rows.every((r) => r.move === rows[0].move) ? "\u5168\u624B\u4E00\u81F4" : "\u6307\u3057\u624B\u306B\u5DEE\u3042\u308A");
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      logEvent("test-end", { summary: status.textContent });
+      controller = null;
+      button2.textContent = label2;
+    }
+  };
 }
 
 // app/strategies.js
@@ -4400,13 +4777,13 @@ function unpack(raw) {
 }
 
 // app/storage.js
-var key = "jyuku:playing";
-var restore = () => normalize(JSON.parse(localStorage.getItem(key) || "null"));
+var key2 = "jyuku:playing";
+var restore = () => normalize(JSON.parse(localStorage.getItem(key2) || "null"));
 function discard(id) {
-  if (restore()?.id === id) localStorage.removeItem(key);
+  if (restore()?.id === id) localStorage.removeItem(key2);
 }
 function snapshot(game2) {
-  localStorage.setItem(key, JSON.stringify(game2));
+  localStorage.setItem(key2, JSON.stringify(game2));
 }
 var connection;
 function open() {
@@ -4485,7 +4862,7 @@ async function archive(game2, pendingOnly = false) {
     };
   });
   try {
-    if (restore()?.id === data.id) localStorage.removeItem(key);
+    if (restore()?.id === data.id) localStorage.removeItem(key2);
   } catch {
   }
 }
@@ -4695,36 +5072,6 @@ function advice(g, ply, busy = false) {
   return "\u307E\u305A\u307E\u305A\u306E\u5C40\u9762\u3060\u306A";
 }
 
-// app/diagnostics.js
-var key2 = "jyuku:diagnostics";
-var events = [];
-try {
-  events = JSON.parse(localStorage.getItem(key2) || "[]");
-  if (!Array.isArray(events)) events = [];
-} catch {
-}
-var timer;
-function logEvent(event, detail = {}) {
-  events.push({ at: (/* @__PURE__ */ new Date()).toISOString(), event, ...detail });
-  events = events.slice(-250);
-  if (!timer) timer = setTimeout(flushDiagnostics, 750);
-}
-function flushDiagnostics() {
-  clearTimeout(timer);
-  timer = null;
-  try {
-    localStorage.setItem(key2, JSON.stringify(events));
-  } catch {
-  }
-}
-function diagnosticText() {
-  return JSON.stringify(
-    { app: "v0.11.1", userAgent: navigator.userAgent, events },
-    null,
-    2
-  );
-}
-
 // app/results.js
 var materials = [
   "hinoki",
@@ -4815,7 +5162,7 @@ function rowOffset(data, hash) {
   const at = lo * size;
   return at < data.byteLength && data.getBigUint64(at) === hash ? at : -1;
 }
-function candidates(data, hash, position) {
+function candidates(data, hash, position2) {
   const at = rowOffset(data, hash);
   if (at < 0) return [];
   const rows = [];
@@ -4823,9 +5170,9 @@ function candidates(data, hash, position) {
     const code = data.getUint16(i);
     if (code === 65535) break;
     const raw = decodeMove(code);
-    const usi = position.color === "white" ? rotateMove(raw) : raw;
-    const m = position.createMoveByUSI(usi);
-    if (!m || !position.isValidMove(m)) continue;
+    const usi = position2.color === "white" ? rotateMove(raw) : raw;
+    const m = position2.createMoveByUSI(usi);
+    if (!m || !position2.isValidMove(m)) continue;
     const score = data.getInt8(i + 2) * 65536 + data.getUint16(i + 3);
     rows.push({ unit: "cp", score, pv: [usi], depth: 0 });
   }
@@ -4885,12 +5232,12 @@ async function hasBookPosition(sfen, signal) {
   const { data, hash } = await positionData(sfen, signal);
   return rowOffset(data, hash) >= 0;
 }
-async function lookup(position, id = "peta", signal) {
+async function lookup(position2, id = "peta", signal) {
   if (id === "none") return [];
-  const sfen = position.sfen.split(" ").slice(0, 3).join(" ");
+  const sfen = position2.sfen.split(" ").slice(0, 3).join(" ");
   const { data, hash } = await positionData(sfen, signal);
-  if (position.sfen.split(" ").slice(0, 3).join(" ") !== sfen) return [];
-  return candidates(data, hash, position);
+  if (position2.sfen.split(" ").slice(0, 3).join(" ") !== sfen) return [];
+  return candidates(data, hash, position2);
 }
 async function cacheBooks(report) {
   const cache = await caches.open(bookCache);
@@ -4903,229 +5250,6 @@ async function cacheBooks(report) {
     }
     report(Math.round((i + 1) / partitions * 100));
   }
-}
-
-// app/search.js
-var parallelUnavailable = false;
-function threadCount(cores, replay) {
-  const spare = cores - (replay ? 1 : 2);
-  return spare >= 4 ? 4 : spare >= 2 ? 2 : 1;
-}
-function canReuse(previous, position) {
-  if (!previous?.best) return false;
-  const gap2 = previous.position === "position startpos" ? " moves " : " ";
-  return position === previous.position + gap2 + previous.best;
-}
-function parseInfo(line) {
-  const match = line.match(
-    /depth (\d+).*?multipv (\d+) score (cp|mate) ([-+]?\d+|[-+]) .*?pv (.+)/
-  );
-  if (!match) return;
-  const [, depth, rank, unit, raw, moves] = match;
-  return {
-    rank: +rank,
-    bound: line.includes("bound"),
-    depth: +depth,
-    unit,
-    score: raw === "-" ? -1 : raw === "+" ? 1 : Number(raw),
-    pv: moves.trim().split(/\s+/).slice(0, 16)
-  };
-}
-var Search = class {
-  dispose() {
-    clearTimeout(this.timer);
-    clearTimeout(this.watch);
-    if (this.worker)
-      logEvent("worker-stop", { threads: this.threads, state: this.state });
-    this.worker?.terminate();
-    this.worker = this.active = this.previous = null;
-    this.cpuReady = false;
-    this.state = "off";
-  }
-  stop() {
-    const job = this.active;
-    if (!job) return;
-    clearTimeout(this.timer);
-    this.active = null;
-    if (!job.options.analysis) return this.dispose();
-    if (this.state !== "searching") return;
-    if (this.threads === 1) return this.dispose();
-    this.state = "stopping";
-    this.worker.postMessage(["stop"]);
-    this.watch = setTimeout(() => this.restart(), 600);
-  }
-  restart() {
-    logEvent("worker-restart", { threads: this.threads, state: this.state });
-    const job = this.active;
-    const multi = this.threads > 1;
-    this.dispose();
-    if (multi) parallelUnavailable = true;
-    if (!job) return;
-    if (multi && job.deadline > performance.now() + 100) {
-      this.run(
-        job.position,
-        job.options,
-        job.done,
-        job.progress,
-        job.fail,
-        job.deadline - performance.now()
-      );
-    } else job.fail();
-  }
-  run(position, options2, done, progress, fail, limit = 1e4) {
-    this.stop();
-    const threads = options2.analysis && !parallelUnavailable && globalThis.crossOriginIsolated && typeof SharedArrayBuffer !== "undefined" ? options2.threads || 1 : 1;
-    const reuseCPU = this.cpuReady && !options2.analysis && !options2.book && this.state === "idle" && this.followsCpuTurn(position);
-    if (this.worker && (threads !== this.threads || (options2.analysis ? this.cpuReady : !reuseCPU)))
-      this.dispose();
-    const job = this.active = {
-      position,
-      options: options2,
-      done,
-      progress,
-      fail,
-      deadline: performance.now() + limit,
-      rows: [],
-      latest: []
-    };
-    this.timer = setTimeout(() => {
-      if (this.active !== job) return;
-      if (this.usable(job)) return this.finish();
-      if (!options2.hardLimit) return this.restart();
-      job.overdue = true;
-      this.timer = setTimeout(
-        () => {
-          if (this.active === job) this.restart();
-        },
-        Math.max(0, options2.hardLimit - limit)
-      );
-    }, limit);
-    if (this.worker) {
-      if (reuseCPU) this.go();
-      else if (this.state === "idle") this.prepare();
-      return;
-    }
-    this.threads = threads;
-    this.state = "init";
-    try {
-      const worker = this.worker = new Worker("./engine.js");
-      logEvent("worker-start", { threads, analysis: !!options2.analysis });
-      worker.onerror = () => {
-        if (worker === this.worker) this.restart();
-      };
-      worker.onmessage = ({ data }) => {
-        if (worker === this.worker) this.receive(data);
-      };
-      if (threads > 1)
-        this.watch = setTimeout(
-          () => this.restart(),
-          Math.min(3500, limit * 0.65)
-        );
-      worker.postMessage({ init: true, threads, book: options2.book });
-    } catch {
-      this.restart();
-    }
-  }
-  followsCpuTurn(position) {
-    const last = this.previous?.position;
-    if (!last) return false;
-    const prefix = last + (last === "position startpos" ? " moves " : " ");
-    return position.startsWith(prefix) && /^\S+ \S+$/.test(position.slice(prefix.length));
-  }
-  prepare() {
-    const job = this.active;
-    if (!job) return;
-    if (canReuse(this.previous, job.position)) return this.go();
-    this.state = "reset";
-    this.previous = null;
-    this.worker.postMessage(["isready", "usinewgame"]);
-  }
-  go() {
-    const { position, options: options2, deadline } = this.active;
-    this.state = "searching";
-    this.previous = { position };
-    const go = options2.analysis ? "movetime " + Math.max(1, Math.floor(deadline - performance.now() - 80)) : options2.go;
-    this.worker.postMessage([
-      "setoption name MultiPV value " + options2.count,
-      position,
-      "go " + go
-    ]);
-  }
-  usable(job) {
-    return !!job.latest[0]?.pv[0] && (!job.options.acceptMove || job.options.acceptMove(job.latest[0].pv[0]));
-  }
-  finish(move) {
-    const job = this.active;
-    const rows = job.latest;
-    if (job.options.acceptMove && move && !job.options.acceptMove(move))
-      move = void 0;
-    const usable = this.usable(job);
-    if (!job.options.analysis && !job.options.book && move && this.state === "idle" && move !== "resign" && move !== "win") {
-      clearTimeout(this.timer);
-      this.active = null;
-      this.cpuReady = true;
-    } else {
-      this.stop();
-    }
-    if (!move && !usable) return job.fail();
-    job.done(rows, move || rows[0].pv[0]);
-  }
-  receive(data) {
-    if (data.startsWith("error")) return this.restart();
-    if (data === "readyok") {
-      clearTimeout(this.watch);
-      this.state = "idle";
-      if (this.active) this.go();
-      return;
-    }
-    if (data.startsWith("bestmove")) {
-      clearTimeout(this.watch);
-      const draining = this.state === "stopping";
-      this.state = "idle";
-      if (draining) return this.prepare();
-      if (this.active) this.finish(data.split(" ")[1]);
-      return;
-    }
-    const job = this.active;
-    if (!job || this.state !== "searching") return;
-    const row = parseInfo(data);
-    if (!row || row.rank > job.options.count) return;
-    if (row.rank === 1) {
-      job.rows = [];
-      if (job.options.acceptMove && !job.options.acceptMove(row.pv[0])) return;
-    }
-    if (row.bound || row.rank !== job.rows.length + 1 || row.rank > 1 && row.depth !== job.rows[0].depth)
-      return;
-    if (row.rank === 1) this.previous.best = row.pv[0];
-    job.rows.push(row);
-    job.latest = job.rows.slice();
-    job.progress?.(job.latest);
-    if (this.active === job && job.overdue && this.usable(job)) this.finish();
-  }
-};
-var levels = [
-  "3\u7D1A",
-  "2\u7D1A",
-  "1\u7D1A",
-  "\u521D\u6BB5",
-  "\u4E8C\u6BB5",
-  "\u4E09\u6BB5",
-  "\u56DB\u6BB5",
-  "\u4E94\u6BB5",
-  "\u516D\u6BB5"
-];
-function opponent(level, style = "best") {
-  const nodes = level < 3 ? [100, 250, 550][level] : (style === "best" ? [3066, 3422, 3989, 4690, 5571, 6700] : [3465, 3862, 4508, 5284, 6214, 7330])[level - 3];
-  return { count: level < 3 ? 4 : 2, go: "nodes " + nodes };
-}
-function choose(rows, best, level, style, p) {
-  if (level >= 3) return styledMove(rows, best, level, style, p);
-  if (rows.length < 2 || rows[0].unit === "mate") return best;
-  const choices = rows.filter(
-    (r) => r.unit === "cp" && r.score >= rows[0].score - [320, 210, 120][level]
-  );
-  if (!choices.length || Math.random() < [0.3, 0.45, 0.6][level]) return best;
-  return choices[Math.floor(Math.random() * choices.length)].pv[0];
 }
 
 // app/analysis.js
@@ -5234,7 +5358,7 @@ var Analyst = class {
     });
     const deadline = performance.now() + seconds * 1e3;
     const count = this.count(ply, g);
-    const position = "position startpos" + (ply ? " moves " + g.moves.slice(0, ply).join(" ") : "");
+    const position2 = "position startpos" + (ply ? " moves " + g.moves.slice(0, ply).join(" ") : "");
     const finish2 = (rows = [], stable = false) => {
       if (this.jobs[slot] !== job) return;
       record2(rows, stable);
@@ -5284,7 +5408,7 @@ var Analyst = class {
       const remaining2 = deadline - performance.now();
       if (remaining2 <= 0 || !count) return finish2();
       runner.run(
-        position,
+        position2,
         {
           count,
           analysis: true,
@@ -6078,7 +6202,7 @@ var outcomePending = false;
 var normalCpuMs = 9800;
 var hardCpuMs = 2e4;
 logEvent("startup", {
-  version: "0.11.1",
+  version: "0.11.2",
   isolated: globalThis.crossOriginIsolated,
   navigation: performance.getEntriesByType("navigation")[0]?.type
 });
@@ -6528,6 +6652,7 @@ async function resume(data) {
   game = data;
   record = buildRecord(game);
   index = flashed = game.moves.length;
+  logEvent("resume-live", { ply: index, side: game.side, level: game.level });
   change("live");
   const moving = game.effects && !reduceMotion();
   dress($("backdrop"), game.rival, game.level);
@@ -6709,8 +6834,13 @@ async function cpuTurn(since) {
     const move2 = usi2 && p.createMoveByUSI(usi2);
     return !!move2 && p.isValidMove(move2);
   };
+  const ply = index, elapsed = () => Math.round(performance.now() - since);
+  logEvent("cpu-start", { ply, level, style: game.cpuStyle });
+  let evalMs;
   const evaluation = evaluator.cpuTurn(index, since + 9700).catch(() => {
     if (valid()) evaluator.pause();
+  }).then(() => {
+    evalMs = elapsed();
   });
   let base;
   if (game.book !== "none") {
@@ -6729,6 +6859,7 @@ async function cpuTurn(since) {
       clearTimeout(timer2);
     }
   }
+  const lookupMs = elapsed();
   const decide = (start2) => new Promise((resolve) => {
     const settings = {
       ...opponent(level, game.cpuStyle),
@@ -6742,12 +6873,20 @@ async function cpuTurn(since) {
     cpu.run(
       positionCommand(index),
       settings,
-      (rows, best) => {
+      (rows, best, stats) => {
         if (!valid()) return resolve(void 0);
         const selected = base ? best : choose(rows, best, level, game.cpuStyle, p);
-        resolve(
-          acceptMove(selected) ? selected : acceptMove(best) ? best : void 0
-        );
+        const played = acceptMove(selected) ? selected : acceptMove(best) ? best : void 0;
+        logEvent("cpu-result", {
+          ply,
+          ...stats,
+          bookMove: base?.move || null,
+          lookupMs,
+          cpuMs: elapsed(),
+          selected: played,
+          candidates: rows.length
+        });
+        resolve(played);
       },
       null,
       () => resolve(void 0),
@@ -6769,12 +6908,21 @@ async function cpuTurn(since) {
     }
     if (usi) break;
   }
+  const cpuMs = elapsed();
   await evaluation;
   if (!valid()) return;
   const delay = 520 - (performance.now() - since);
   if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
   if (!valid()) return;
   cpuStatus = "";
+  logEvent("cpu-response", {
+    ply,
+    cpuMs,
+    evalMs,
+    waitMs: Math.max(0, evalMs - cpuMs),
+    totalMs: elapsed(),
+    move: usi
+  });
   if (usi === "resign") return finish(game.side, "CPU\u6295\u4E86");
   if (usi === "win") return finish(p.color, "\u5165\u7389\u5BA3\u8A00\u52DD\u3061");
   const move = usi && p.createMoveByUSI(usi);
@@ -7900,6 +8048,7 @@ window.addEventListener("pageshow", (event) => {
   if (event.persisted && !document.hidden && screen === "live" && ongoing() && analyst?.paused && !saveBlocked && !$("confirmDialog").open)
     advance();
 });
+installTest($("cpuTest"), $("testStatus"));
 $("exportDiagnostics").onclick = () => {
   flushDiagnostics();
   const url = URL.createObjectURL(
