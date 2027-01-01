@@ -135,3 +135,43 @@ test("CPU hard deadline ends a search without valid candidates", async t => {
   assert.equal(outcome,"failed");
   assert.equal(s.state,"off");
 });
+
+test("CPU keeps one engine across two plies, isolates book and interrupted searches", t => {
+  const workers = [];
+  globalThis.Worker = class {
+    sent = [];
+    constructor() { workers.push(this); }
+    postMessage(m) { this.sent.push(m); }
+    terminate() { this.dead = true; }
+    emit(data) { this.onmessage({data}); }
+  };
+  const s = new Search(), moves = [];
+  t.after(() => {s.dispose(); delete globalThis.Worker;});
+  const run = (suffix, book) => s.run("position startpos" + suffix,
+    {count: book ? 1 : 2, go: "nodes 3066", book},
+    (_, m) => moves.push(m), null, assert.fail);
+  run("");
+  const w = workers[0];
+  w.emit("readyok");
+  w.emit("bestmove 7g7f");
+  run(" moves 2g2f 8c8d");
+  assert.equal(workers.length, 1);
+  assert.deepEqual(w.sent[2], ["setoption name MultiPV value 2",
+    "position startpos moves 2g2f 8c8d", "go nodes 3066"]);
+  w.emit("bestmove 2f2e");
+  run(" moves 7g7f 3c3d");
+  assert.ok(w.dead);
+  workers[1].emit("readyok");
+  workers[1].emit("bestmove 2g2f");
+  run(" moves 7g7f 3c3d 2g2f 8c8d", {base:{move:"2f2e"}});
+  assert.ok(workers[1].dead);
+  workers[2].emit("readyok");
+  workers[2].emit("bestmove 2f2e");
+  assert.ok(workers[2].dead);
+  run(" moves 7g7f 3c3d 2g2f 8c8d 2f2e 8d8e");
+  workers[3].emit("readyok");
+  s.stop();
+  workers[3].emit("bestmove 7i7h");
+  assert.ok(workers[3].dead);
+  assert.deepEqual(moves, ["7g7f","2f2e","2g2f","2f2e"]);
+});

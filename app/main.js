@@ -115,7 +115,7 @@ let game,
 const normalCpuMs = 9800,
   hardCpuMs = 20000;
 logEvent("startup", {
-  version: "0.11",
+  version: "0.11.1",
   isolated: globalThis.crossOriginIsolated,
   navigation: performance.getEntriesByType("navigation")[0]?.type,
 });
@@ -204,7 +204,7 @@ function pauseForSave() {
   saveBlocked = true;
   epoch++;
   cpuBookController?.abort();
-  cpu.stop();
+  cpu.dispose();
   analyst?.pause();
   cpuStatus = "一時停止中";
   drawBoard();
@@ -366,7 +366,7 @@ function leave(nextPage) {
   }
   analyst?.pause();
   analyst = null;
-  cpu.stop();
+  cpu.dispose();
   epoch++;
   clearTimeout(flashTimer);
   clearTimeout(idleTimer);
@@ -897,7 +897,7 @@ async function finish(winner, reason) {
   if (!ongoing()) return;
   const token = ++epoch,
     g = game;
-  cpu.stop();
+  cpu.dispose();
   analyst.pause();
   clearTimeout(saveTimer);
   saveTimer = null;
@@ -1937,7 +1937,7 @@ $("resign").onclick = () => {
   if (!ongoing() || saveBlocked) return;
   epoch++;
   cpuBookController?.abort();
-  cpu.stop();
+  cpu.dispose();
   analyst?.pause();
   const cancel = () => {
     if (ongoing() && !document.hidden) {
@@ -2082,7 +2082,7 @@ document.addEventListener("visibilitychange", () => {
     if (screen === "live" && ongoing()) {
       epoch++;
       cpuBookController?.abort();
-      cpu.stop();
+      cpu.dispose();
     }
     analyst?.pause();
     remaining?.pause();
@@ -2111,7 +2111,7 @@ window.addEventListener("pagehide", () => {
   save();
   if (screen === "live" && ongoing()) {
     epoch++;
-    cpu.stop();
+    cpu.dispose();
     analyst?.pause();
   }
 });
