@@ -1,5 +1,6 @@
 import { installTest } from "./cpu-test.js";
 import { styleFor } from "./style-choice.js";
+import { setupFeedback, playerName, sound, silence } from "./feedback.js";
 import { duel, skipCut, moveEffect, resultCut } from "./cutin.js";
 let openingId;
 import { advice } from "./mentor.js";
@@ -117,7 +118,7 @@ let game,
 const normalCpuMs = 9800,
   hardCpuMs = 20000;
 logEvent("startup", {
-  version: "0.11.3",
+  version: "0.12.0",
   isolated: globalThis.crossOriginIsolated,
   navigation: performance.getEntriesByType("navigation")[0]?.type,
 });
@@ -344,6 +345,7 @@ function takeStandby() {
   return runners;
 }
 function leave(nextPage) {
+  silence();
   if (nextPage !== "review" && nextPage !== "live")
     takeStandby()?.forEach(r => r.dispose());
   skipCut();
@@ -684,9 +686,9 @@ function drawBoard() {
   ]) {
     $(id).textContent =
       (color === "black" ? "▲" : "△") +
-      (color === game.side ? "あなた" : person(game));
+      (color === game.side ? playerName() : person(game));
     $(id).ariaLabel =
-      label(color) + " " + (color === game.side ? "あなた" : person(game));
+      label(color) + " " + (color === game.side ? playerName() : person(game));
   }
   const flip = bottom === "white";
   const cells = flip ? [...Square.all].reverse() : Square.all;
@@ -776,6 +778,7 @@ function play(move) {
   logEvent("live-position", { ply: index });
   if (save() !== false) {
     advance(since);
+    if (!document.hidden) sound(move.capturedPieceType ? "capture" : "move");
     if (game.effects && !reduceMotion() && !document.hidden) moveEffect(move);
   }
 }
@@ -1306,8 +1309,8 @@ function plot() {
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";
   for (const v of [2000, 1000, 0, -1000, -2000]) {
-    line(x(0), y(v), w, y(v), v ? "#deceaf" : "#a89071");
-    ctx.fillStyle = "#6b523c";
+    line(x(0), y(v), w, y(v), v ? "#564030" : "#a88055");
+    ctx.fillStyle = "#e7cda3";
     if (h >= 96 || !(v % 2000)) ctx.fillText(v, graphLeft - 4, y(v));
   }
   const scores = Array.from({ length: n + 1 }, (_, i) => {
@@ -1318,22 +1321,22 @@ function plot() {
   for (let i = 0; i <= n; i++) {
     if (scores[i] == null) continue;
     if (scores[i - 1] != null)
-      line(x(i - 1), y(scores[i - 1]), x(i), y(scores[i]), "#61422a", 1.6);
-    ctx.fillStyle = "#61422a";
+      line(x(i - 1), y(scores[i - 1]), x(i), y(scores[i]), "#ffcf70", 1.6);
+    ctx.fillStyle = "#ffcf70";
     ctx.fillRect(x(i) - 1.3, y(scores[i]) - 1.3, 2.6, 2.6);
     if (isBad(grade(game, i))) bad.push(i);
   }
   for (const i of bad) {
     ctx.beginPath();
     ctx.arc(x(i), y(scores[i]), 3.6, 0, 2 * Math.PI);
-    ctx.fillStyle = "#bf3523";
+    ctx.fillStyle = "#dd482d";
     ctx.fill();
     ctx.strokeStyle = "#fff7e6";
     ctx.lineWidth = 1;
     ctx.stroke();
   }
   if (bad.length && h > 100) {
-    ctx.fillStyle = "#9e3624";
+    ctx.fillStyle = "#ffa791";
     ctx.textBaseline = "top";
     ctx.fillText("● 悪手・大悪手", w - 6, 3);
   }
@@ -2160,6 +2163,7 @@ window.addEventListener("pageshow", (event) => {
   )
     advance();
 });
+setupFeedback();
 installTest($("cpuTest"), $("testStatus"));
 $("exportDiagnostics").onclick = () => {
   flushDiagnostics();

@@ -91,3 +91,32 @@ test("CPU worker error automatically retries the same position with no normal-fa
   assert.deepEqual(await p.evaluate(()=>JSON.parse(localStorage.getItem("jyuku:playing")).moves),["7g7f","3c3d"]);
   assert.equal(await p.locator("#notice").isVisible(),false);
 });
+
+test("profile, press feedback, audio preference and VS persist",async t=>{
+  const b=await require("playwright").chromium.launch({executablePath:process.env.BROWSER_PATH});
+  t.after(()=>b.close());
+  const p=await b.newPage({viewport:{width:390,height:844}});
+  p.setDefaultTimeout(6000);
+  const errors=[];
+  p.on("pageerror",e=>errors.push(e.message));
+  await p.goto(base+"#page=settings");
+  await p.fill("#playerName","太郎");
+  await p.check("#sound");
+  const item=p.locator("#avatars button").last();
+  await item.hover();
+  await p.mouse.down();
+  await p.waitForTimeout(120);
+  assert(+await item.evaluate(e=>getComputedStyle(e).scale)<1);
+  await p.mouse.up();
+  await p.reload();
+  await item.waitFor();
+  assert.equal(await item.getAttribute("aria-pressed"),"true");
+  assert(await p.isChecked("#sound"));
+  await p.goto(base+"#page=setup");
+  await p.click("#start");
+  await p.waitForSelector(".duel");
+  assert.equal(await p.locator(".duelName").last().textContent(),"太郎");
+  assert.match(await p.locator(".duelPlayer").evaluate(e=>e.style.backgroundImage),/avatar3/);
+  await p.click(".duel");
+  assert.deepEqual(errors,[]);
+});

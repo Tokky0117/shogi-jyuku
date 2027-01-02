@@ -12,6 +12,8 @@
     "@resvg/resvg-js": "^2.6.2",
     "7zip-bin": "^5.2.0",
     "esbuild": "^0.28.2",
+    "gsap": "3.13.0",
+    "howler": "2.2.4",
     "three": "0.180.0",
     "tsshogi": "^2.3.4"
   }

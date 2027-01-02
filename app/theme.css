@@ -1,0 +1,62 @@
+:root {
+  --gold: #f4d598;
+  --ivory: #fff4dc;
+  --rule: #94704499;
+  --lacquer: linear-gradient(#493529,#261a14 72%,#302019);
+  --chosen: linear-gradient(#ffedab,#d9a341);
+  --crimson: linear-gradient(#ac402d,#851e20 67%,#932920);
+}
+:is(#app,dialog) button:not(#board *){
+  transition:scale 125ms ease-out, filter 120ms ease;
+}
+@media (prefers-reduced-motion:no-preference) {
+  :is(#app,dialog) button:enabled:is(.pressing,:active):not(#board *) {
+    scale:.956;
+    transition-duration:55ms;
+  }
+}
+#app .panel header h2::before,#app .panel header h2::after {
+  content:"";display:inline-block;width:5px;height:5px;background:var(--gold);
+  rotate:45deg;margin:0 .65em;vertical-align:middle;
+}
+#app #settings .preferences {padding:1.6cqh 4px 3cqh;gap:12px}
+.preferences h3 {display:flex;align-items:center;gap:10px;color:var(--gold);font: bold 17px var(--serif);margin:8px 0 0}
+.preferences h3:after {content:"";flex:1;height:1px;background:linear-gradient(90deg,var(--rule),transparent)}
+.preferences label.field {justify-content:space-between;min-height:38px;color:var(--ivory)}
+#playerName {width:63%;padding:9px;border:1px solid #c29861;background:#180e09aa;color:var(--ivory);font:16px var(--serif);border-radius:5px}
+#avatars {display:grid;grid-template-columns:repeat(4,1fr);gap:7px}
+#app #avatars button {padding:0;border:1px solid var(--rule);background:#21140abf;overflow:hidden;aspect-ratio:.89;height:auto;position:relative}
+#avatars img {width:100%;height:100%;object-fit:cover;display:block}
+#app #avatars [aria-pressed=true] {border:2px solid #ffda80;background:radial-gradient(#b77d34,#4b2a11)}
+#avatars [aria-pressed=true]:after {content:"✓";position:absolute;right:0;bottom:0;background:#ffda80;color:#331808;width:20px;font:bold 15px/20px sans-serif}
+.preferences input[type=checkbox] {appearance:none;width:48px;height:27px;border-radius:18px;border:1px solid #b79460;background:#291b12;padding:3px}
+.preferences input[type=checkbox]:before {content:"";display:block;width:19px;height:19px;border-radius:50%;background:#fff2ce}
+.preferences input:checked {background:var(--chosen)}
+.preferences input:checked:before {translate:21px;background:#392215}
+#app :is(#stats,#games,#exercises) {font-variant-numeric:tabular-nums}
+#app #stats :is(.rating,table,details,.ratingChart) {background:transparent;border-radius:0;box-shadow:none;border-color:var(--rule)}
+#app #table :is(#taskTop,#reviewTop){color:var(--gold);border-bottom:1px solid var(--rule)}
+body:not([data-view=live]) #app #controls {
+  --ink:var(--ivory);--accent:var(--gold);--muted:#d6c19f;--line:var(--rule);
+  background:linear-gradient(#302019ed,#180e09e6);color:var(--ivory);border-top:1px solid var(--rule)
+}
+#app :is(#lines,#continuation) button {background:var(--lacquer);color:var(--ivory);border-color:var(--rule)}
+#app :is(#lines,#continuation) button:is([aria-pressed=true],.preview) {background:var(--chosen);color:#321c0e;--accent:#462610}
+#app #graph {background:#1b120e;box-shadow:inset 0 0 0 1px var(--rule)}
+#app #response {background:transparent;color:var(--ivory)}
+#app .balanceRow {color:#ffab93}
+#app .balanceRow b:last-child {color:#a3ccff}
+#app :is(#lines,#score,#moves,#continuation) {font-variant-numeric:tabular-nums}
+#app #settings a {color:var(--gold)}
+#app .history {border:0;border-radius:0;border-bottom:1px solid var(--rule);background:transparent}
+#app #settings .preferences {grid-template-columns:repeat(2,minmax(0,1fr))}
+#settings .preferences > * {grid-column:1/-1}
+#settings .preferences :is(#exportGames,#importGames) {grid-column:auto;font-size:clamp(13px,3.7cqw,16px);padding:0}
+@media(max-height:700px) {
+  #app #settings .preferences {gap:6px;padding-top:4px}
+  #app #settings .preferences h3 {font-size:15px;margin-top:3px}
+  #app #settings .preferences button:not(#avatars *) {height:39px}
+  #app #settings .preferences .field {min-height:33px}
+  #avatars {max-width:260px;width:100%;justify-self:center}
+}
+#app #controls .preview span {color:inherit}

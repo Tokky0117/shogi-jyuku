@@ -1,3 +1,5 @@
+import { gsap } from "gsap";
+import { playerName, portrait, sound, silence } from "./feedback.js";
 import { dress, rivals } from "./rivals.js";
 import { list } from "./storage.js";
 
@@ -41,11 +43,14 @@ function present(kind, ms, render) {
   const table = document.getElementById("table");
   table.inert = true;
   document.body.append(overlay);
+  const timeline = animateArt(art,kind);
   overlay.focus({ preventScroll: true });
   return new Promise((resolve) => {
     const timer = setTimeout(skipCut, ms);
     dismiss = () => {
       clearTimeout(timer);
+      timeline.kill();
+      silence();
       overlay.remove();
       table.inert = false;
       dismiss = null;
@@ -55,13 +60,13 @@ function present(kind, ms, render) {
   });
 }
 export function duel(g) {
-  return present("duel", 2450, (art) => {
+  return present("duel", 2400, (art) => {
     const opponent = part(art, "duelOpponent");
     dress(opponent, g.rival, g.level);
-    part(art, "duelPlayer");
+    part(art, "duelPlayer").style.backgroundImage = "url(" + portrait() + ")";
     part(art, "versus", "VS");
     const top = plate(art, rivals[g.rival]?.[0] ?? "CPU", g.side === "white");
-    const bottom = plate(art, "あなた", g.side === "black");
+    const bottom = plate(art, playerName(), g.side === "black");
     list()
       .then((games) => {
         const wins = streak(g, games);
@@ -74,7 +79,7 @@ export function duel(g) {
 export function resultCut(g, delay) {
   const kind =
     g.result === "勝ち" ? "victory" : g.result === "負け" ? "defeat" : "draw";
-  return present(kind, 2200 + delay, (art) => {
+  return present(kind, 2500 + delay, (art) => {
     art.style.setProperty("--delay", delay + "ms");
     if (kind === "draw") part(art, "tie", "引き分け");
     else art.setAttribute("aria-label", g.result);
@@ -95,22 +100,45 @@ export function moveEffect(move) {
     width: box.width + "px",
     height: box.height + "px",
   });
-  for (let i = 0; i < 14; i++) {
-    const dot = part(fx, "spark");
-    const r = box.width * (0.75 + (i % 4) * 0.18);
-    const x = box.width * (i / 14 - 0.5);
-    const y = -r;
-    dot.animate(
-      [
-        { transform: "scale(.3)" },
-        { opacity: 1, offset: 0.45 },
-        {
-          transform: "translate(" + x + "px," + y + "px) rotate(150deg)",
-          opacity: 0,
-        },
-      ],
-      { duration: 500, fill: "forwards" },
-    );
+  const pillar = part(fx, "beam");
+  const tl = gsap.timeline({onComplete: () => fx.remove()});
+  const stone = cell.querySelector(".stone");
+  if (stone) tl.fromTo(stone, {y:-4}, {y:0,duration:.065,ease:"power2.in",clearProps:"transform"},0);
+  tl.fromTo(pillar,{scaleX:.12,scaleY:.12,opacity:0},
+    {scaleX:1,scaleY:1,opacity:1,duration:.11},.045)
+    .to(pillar,{opacity:0,scaleX:.24,scaleY:1.18,duration:.345,ease:"power2.out"},.155);
+  if (move.capturedPieceType) {
+    const wave = part(fx,"wave");
+    tl.fromTo(wave,{scale:.18,opacity:1},{scale:1.85,opacity:0,duration:.38,ease:"power2.out"},.06);
   }
-  setTimeout(() => fx.remove(), 500);
+}
+function animateArt(art, kind) {
+  const tl = gsap.timeline({delay:parseFloat(art.style.getPropertyValue("--delay") || 0)/1000});
+  const find = name => art.querySelector("." + name);
+  if (kind === "duel") {
+    const flash = part(art,"flash");
+    tl.call(()=>sound("wind"),[],0)
+      .fromTo(flash,{scaleX:0},{scaleX:1,duration:.22},0)
+      .to(flash,{opacity:0,duration:.25},.21)
+      .from(find("duelOpponent"),{xPercent:-85,opacity:0,duration:.52,ease:"power3.out"},.15)
+      .from(find("duelPlayer"),{xPercent:85,opacity:0,duration:.52,ease:"power3.out"},.21)
+      .from(art.querySelectorAll(".duelLabel"),{y:12,opacity:0,stagger:.07,duration:.25},.54)
+      .from(find("versus"),{scale:2.2,opacity:0,duration:.26,ease:"power3.in"},.78)
+      .call(()=>sound("drum",.68),[],1.03)
+      .to(art,{opacity:0,duration:.2},2.2);
+  } else if (kind !== "draw") {
+    const win = kind === "victory";
+    tl.call(()=>sound(kind,.72),[],0)
+      .fromTo(art,{backgroundPosition:"50% "+(win?"0%":"100%")},
+        {backgroundPosition:"50% "+(win?"100%":"0%"),duration:2.45,ease:"power2.out"},0);
+    if (win) tl.fromTo(part(art,"glint"),{xPercent:-130},{xPercent:400,duration:.8},.44);
+    for(let i=0;i<18;i++) {
+      const leaf = part(art,"leaf");
+      leaf.style.left = (i*37%98)+"%";
+      leaf.style.top = (8+i*23%86)+"%";
+      tl.fromTo(leaf,{opacity:0,rotation:i*27},{opacity:.85, duration:.24},i*.042)
+        .to(leaf,{y:win?-105:93,x:20*Math.sin(i),rotation:"+=145",opacity:0,duration:1.55},i*.042+.24);
+    }
+  }
+  return tl;
 }
