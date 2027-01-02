@@ -92,7 +92,7 @@ button.cutin:active:not(:disabled) {
   width: min(81cqw, 37.5cqh);
   bottom: 50%;
   left: -4%;
-  animation: enter 0.48s ease-out both;
+
   mask-image: linear-gradient(black 85%, transparent);
 }
 .duelPlayer {
@@ -101,7 +101,7 @@ button.cutin:active:not(:disabled) {
   height: 41%;
   width: 81%;
   right: 0;
-  animation: enter 0.48s ease-out both;
+
   --shift: 50%;
   mask-image: linear-gradient(black 87%, transparent);
 }
@@ -115,7 +115,7 @@ button.cutin:active:not(:disabled) {
   text-shadow:
     1px 2px #a65310,
     0 0 10px #fc7803;
-  animation: strike 0.3s 0.32s both;
+
 }
 .versus:before {
   content: "";
@@ -246,37 +246,15 @@ button.cutin:active:not(:disabled) {
   z-index: 5;
   pointer-events: none;
 }
-.impact:before,
-.spark {
-  content: "";
-  position: absolute;
-  pointer-events: none;
-}
-.spark {
-  top: 50%;
-  left: 48%;
-  width: 9%;
-  height: 16%;
-  background: #fff0a2;
-  box-shadow: 0 0 3px 2px #ff9400;
-}
-.impact.promote:before {
-  inset: -100% 0 0;
-  background: linear-gradient(transparent, #ffef7d7a 92%, #fff);
-  border-bottom: 2px solid #ffda53;
-  animation: shine 0.5s both;
-}
-@keyframes shine {
-  0% {
-    scale: 0.4;
-    opacity: 0;
-  }
-  25%,
-  60% {
-    scale: 1;
-    opacity: 1;
-  }
-  100% {
-    opacity: 0;
-  }
-}
+
+.beam,.wave,.flash,.leaf,.glint {position:absolute;display:block;pointer-events:none}
+.beam {inset:-110% 0 0;transform-origin:center bottom;
+  background:linear-gradient(90deg,#ffc64455,transparent 14%,#ffdc6955 25%,#fffde9c9 50%,#ffdc6955 75%,transparent 86%,#ffc64455);
+  mask-image:linear-gradient(transparent,#000 75%);border-bottom:2px solid #ffdf88}
+.wave {inset:0;border-radius:50%;border:1px solid #fff6c7;box-shadow:0 0 5px #ffbb46,inset 0 0 5px #fac05b}
+.flash {width:250%;height:3px;top:50%;left:-75%;rotate:-56deg;background:white;box-shadow:0 0 12px 6px #ffca56}
+.duelName {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cutArt:is(.victory,.defeat){background-size:104% 106%}
+.leaf {width:4px;height:7px;background:#ffd969}
+.defeat .leaf {background:#d7dfeb;width:3px;height:4px}
+.glint {inset:24% auto 31% 0;width:32%;transform:skew(-21deg);background:linear-gradient(90deg,transparent,#fff8cc70,transparent);mix-blend-mode:screen}

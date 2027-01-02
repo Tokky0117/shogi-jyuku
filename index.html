@@ -14,6 +14,7 @@
     <link rel="stylesheet" href="style.css" />
     <link rel="stylesheet" href="dojo.css" />
     <link rel="stylesheet" href="cutin.css" />
+    <link rel="stylesheet" href="theme.css" />
     <script type="module" src="main.js"></script>
   </head>
   <body>
@@ -26,7 +27,7 @@
           ><button data-go="tasks">宿題</button>
           <button data-go="settings">設定</button>
         </nav>
-        <small id="appVersion">v0.11.3</small>
+        <small id="appVersion">v0.12.0</small>
       </section>
       <section id="setup" class="panel" hidden>
         <header>
@@ -69,7 +70,17 @@
           <span></span>
         </header>
         <div class="preferences">
-          <h3>対局</h3>
+          <h3>プレイヤー</h3>
+          <label class="field">名前<input id="playerName" maxlength="10" placeholder="あなた" autocomplete="off"></label>
+          <div id="avatars" role="group" aria-label="姿絵">
+            <button aria-pressed="false"><img src="avatar0.webp" alt="男性1・眼鏡"></button>
+            <button aria-pressed="false"><img src="avatar1.webp" alt="男性2・紺の和装"></button>
+            <button aria-pressed="false"><img src="avatar2.webp" alt="女性1・白いジャケット"></button>
+            <button aria-pressed="false"><img src="avatar3.webp" alt="女性2・薄桃色の和装"></button>
+          </div>
+          <span id="profileError" hidden>設定を保存できませんでした</span>
+          <h3>演出・サウンド</h3>
+          <label class="field">効果音<input type="checkbox" id="sound"></label>
           <label class="field" for="effects"
             >対局・キャラクター演出<input type="checkbox" id="effects" checked
           /></label>
@@ -86,6 +97,7 @@
             accept=".json,application/json"
             hidden
           />
+          <h3>診断・その他</h3>
           <button id="cpuTest">CPU速度テスト（単独・並行）</button>
           <output id="testStatus" aria-live="polite"></output>
           <button id="exportDiagnostics">診断ログを書き出す</button>

@@ -60,7 +60,7 @@ dialog .dialogError {
     dialog button,
     #filters button
   ) {
-  --face: linear-gradient(#47352a, #201814 63%, #332117);
+  --face: var(--lacquer);
   position: relative;
   isolation: isolate;
   clip-path: polygon(
@@ -108,7 +108,7 @@ dialog .dialogError {
   background: var(--face);
 }
 :is(#app, dialog) :is(button.primary, #resign) {
-  --face: linear-gradient(#b64932, #76161a 65%, #932e20) !important;
+  --face: var(--crimson) !important;
   color: #ffefbf;
 }
 #app :is(.switch, .periods, #filters) button {
@@ -118,7 +118,7 @@ dialog .dialogError {
   :is(.switch, .periods, #filters, #rail, #chartActions, #taskPanel)
   button[aria-pressed="true"],
 #app #mark[aria-pressed="true"] {
-  --face: linear-gradient(#ffedab, #e5a441);
+  --face: var(--chosen);
   color: #2f180b;
 }
 #app #mark[aria-pressed="true"] {
@@ -457,13 +457,6 @@ body:not([data-view="live"]) #controls {
 }
 #app .panel header button {
   width: 100%;
-}
-#app .tabs:not(#filters) button[aria-pressed="false"] {
-  background: #f7e6c9;
-  color: #5f422d;
-}
-#app .tabs:not(#filters) button[aria-pressed="true"] {
-  background: #2d1c13;
 }
 :is(#app, dialog) button.primary:after {
   content: "";

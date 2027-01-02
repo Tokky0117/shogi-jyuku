@@ -1,9 +1,17 @@
-const version = "jyuku-ee29419092ed1050";
+const version = "jyuku-c0e69a865680052b";
 const books = "jyuku-books-v3";
 const core = [
   "./",
   "index.html",
   "style.css",
+  "theme.css",
+  "howler.txt",
+  "tones.mp3",
+  "avatar0.webp",
+  "avatar1.webp",
+  "avatar2.webp",
+  "avatar3.webp",
+
   "main.js",
   "icon.svg",
   "opponents1.webp",
